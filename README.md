@@ -70,3 +70,8 @@ cap. hostile files are the input class.
 - `test/` — synthetic-fixture test suite
 
 spec: `diglet.md` in the casuconsulto specs repo.
+
+live at https://diglet.casuconsulto.click (canonical serves
+the preview build; also diglet.preview.casuconsulto.click).
+deploys go through the deploy-budget driver manifest
+`diglet`, preview channel.
