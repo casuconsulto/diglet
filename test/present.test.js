@@ -38,3 +38,33 @@ test('dig report carries presentation; unclaimed facts land in other', () => {
   assert.ok(r.presentation.some(s => s.id === 'strings'));
   assert.ok(r.presentation.some(s => s.id === 'bytes'));
 });
+
+test('custom declarative presenter claims ahead of built-ins, pure json', () => {
+  const custom = JSON.parse(JSON.stringify({
+    id: 'mine', title: 'my section',
+    claims: { caps: ['meta:number:exif'] },
+    rows: { mode: 'each', label: '{value.key}', value: 'custom: {value.value}' },
+  }));
+  const report = { facts: [
+    { kind: 'meta.number', value: { key: 'iso_speed', value: 200 }, source: 'jpeg.exif.iso_speed', cap: 'meta:number:exif', offset: 0 },
+    { kind: 'meta.text', value: { key: 'make', value: 'TestMake' }, source: 'jpeg.exif.make', cap: 'meta:text:exif', offset: 0 },
+  ] };
+  const sections = present(report, [custom]);
+  assert.equal(sections[0].id, 'mine');
+  assert.equal(sections[0].rows[0].value, 'custom: 200');
+  assert.ok(sections.some(s => s.id === 'camera')); // make still claimed by built-in
+});
+
+test('validatePresenter rejects programmatic custom presenters', async () => {
+  const { validatePresenter, describePresenters } = await import('../src/present.js');
+  assert.ok(validatePresenter({ id: 'x', title: 'x', claims: { kinds: ['hash'] }, render: () => [] }).length);
+  assert.ok(validatePresenter({ id: 'x', title: 'x', claims: { kinds: ['hash'] }, rows: { mode: 'nope' } }).length);
+  assert.deepEqual(validatePresenter({ id: 'x', title: 'x', claims: { kinds: ['hash'] }, rows: { mode: 'kv' } }), []);
+  const described = describePresenters();
+  assert.ok(described.filter(p => p.kind === 'declarative').length >= 8);
+  assert.ok(described.filter(p => p.kind === 'programmatic').length >= 1);
+  // declarative definitions survive a json round trip unchanged
+  for (const p of described.filter(p => p.kind === 'declarative')) {
+    assert.deepEqual(JSON.parse(JSON.stringify(p.rows)), p.rows);
+  }
+});

@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { runDig } from './run.js';
 import { MAX_BYTES } from './dig.js';
 import { PLUGINS, generic } from './plugins.js';
+import { describePresenters, validatePresenter } from './present.js';
 
 const port = Number(process.env.PORT ?? 8787);
 const host = process.env.HOST ?? '127.0.0.1';
@@ -36,6 +37,12 @@ const server = createServer(async (req, res) => {
       note: 'caps are advertised per file from observation, in the dig report',
     }));
   }
+  if (req.method === 'GET' && url.pathname === '/api/presenters') {
+    return send(200, 'application/json', JSON.stringify({
+      presenters: describePresenters(),
+      custom: 'POST /api/dig with x-presenters: base64url(json array of declarative presenter definitions); they claim facts ahead of the built-ins. programmatic presenters are in-process only.',
+    }));
+  }
   if (req.method === 'POST' && url.pathname === '/api/dig') {
     const chunks = [];
     let total = 0;
@@ -46,8 +53,21 @@ const server = createServer(async (req, res) => {
     }
     const bytes = Buffer.concat(chunks);
     const filename = req.headers['x-filename'] ? decodeURIComponent(req.headers['x-filename']) : url.searchParams.get('filename');
+    let presenters = [];
+    if (req.headers['x-presenters']) {
+      try {
+        presenters = JSON.parse(Buffer.from(req.headers['x-presenters'], 'base64url').toString('utf8'));
+        if (!Array.isArray(presenters) || presenters.length > 16) throw new Error('x-presenters must be a json array of at most 16 definitions');
+        for (const p of presenters) {
+          const errors = validatePresenter(p);
+          if (errors.length) throw new Error(`invalid presenter ${p?.id ?? '?'}: ${errors.join('; ')}`);
+        }
+      } catch (err) {
+        return send(400, 'application/json', JSON.stringify({ error: err.message }));
+      }
+    }
     try {
-      const report = await runDig(bytes, { filename });
+      const report = await runDig(bytes, { filename, presenters });
       return send(200, 'application/json', JSON.stringify(report));
     } catch (err) {
       return send(err.code === 'timeout' ? 422 : 500, 'application/json', JSON.stringify({ error: err.message }));

@@ -3,11 +3,15 @@
 import { identify } from './identify.js';
 import { PLUGINS, generic } from './plugins.js';
 import { runPatterns } from './patterns.js';
-import { present } from './present.js';
+import { present, validatePresenter } from './present.js';
 
 export const MAX_BYTES = 64 * 1024 * 1024;
 
-export function dig(bytes, { filename = null } = {}) {
+export function dig(bytes, { filename = null, presenters = [] } = {}) {
+  for (const p of presenters) {
+    const errors = validatePresenter(p);
+    if (errors.length) throw new Error(`invalid presenter ${p?.id ?? '?'}: ${errors.join('; ')}`);
+  }
   if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
   const identity = identify(bytes, filename);
   const caps = new Set();
@@ -43,6 +47,6 @@ export function dig(bytes, { filename = null } = {}) {
     patterns: runPatterns({ identity, size: bytes.length, caps: capList, facts, logicalEnd, truncated }),
     errors,
   };
-  report.presentation = present(report);
+  report.presentation = present(report, presenters);
   return report;
 }

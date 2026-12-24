@@ -6,13 +6,13 @@
 import { Worker } from 'node:worker_threads';
 import { MAX_BYTES } from './dig.js';
 
-export function runDig(bytes, { filename = null, timeoutMs = 10000 } = {}) {
+export function runDig(bytes, { filename = null, timeoutMs = 10000, presenters = [] } = {}) {
   if (bytes.length > MAX_BYTES) {
     return Promise.reject(Object.assign(new Error(`file too large: ${bytes.length} bytes, cap ${MAX_BYTES}`), { code: 'too-large' }));
   }
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./worker.js', import.meta.url), {
-      workerData: { bytes, filename },
+      workerData: { bytes, filename, presenters },
       resourceLimits: { maxOldGenerationSizeMb: 256 },
     });
     const timer = setTimeout(() => {

@@ -1,17 +1,37 @@
 // presentation layer: caps claim facts and control how they read.
 //
-// every fact carries the cap that produced it. a presenter declares
-// which caps (or fact kinds) it claims, a section title, and how its
-// claimed facts become human rows. first matching presenter wins, in
-// registry order; unclaimed facts land in "other facts" verbatim.
-// the raw fact list stays in the report untouched — presentation is
-// a reading of it, not a replacement.
+// declarative first, programmatic second. a presenter is data:
 //
-// section: { id, title, caps: [claimed cap strings], rows: [{label, value, detail?}] }
+//   {
+//     id, title,
+//     claims: { caps: ['meta:icc:*'], kinds: ['meta.icc'] },
+//     rows: { mode: 'kv' }                     // key/value facts
+//         | { mode: 'each', label: '{...}', value: '{...}', detail: '{...}' }
+//         | { mode: 'aggregate', groupBy: 'value.type', labelMap: {...} }
+//         | { mode: 'fields', fields: [{ label, value, detail, when }] },
+//     sortBy: 'value',
+//   }
+//
+// templates interpolate {path} against the fact ({value}, {source},
+// {offset}, {value.key}, {value.width}...). no eval, ever: a
+// declarative presenter is safe to accept from anywhere, which is
+// the point — custom presenters can be plain json.
+//
+// the escape hatch: a presenter may carry render(facts, report,
+// helpers) code instead of rows, for presentation the template
+// language can't say (map links, conditional rows, spike
+// aggregation). programmatic presenters are in-process only; they
+// are never accepted over the wire.
+//
+// first matching presenter wins, in registry order; every fact is
+// claimed exactly once; unclaimed facts land in "other facts".
+// raw facts stay in the report untouched.
 
-const humanize = key => key.replace(/_/g, ' ');
+const humanize = key => String(key).replace(/_/g, ' ');
 
-const ENUMS = {
+// value formatters are data too: enum maps + unit templates per key.
+// a presenter (or a custom one) can extend these via `formats`.
+export const ENUMS = {
   color_space: { 1: 'sRGB', 2: 'Adobe RGB', 65535: 'uncalibrated' },
   orientation: { 1: 'normal', 2: 'mirrored horizontal', 3: 'rotated 180°', 4: 'mirrored vertical', 5: 'mirrored + rotated 270°', 6: 'rotated 90° cw', 7: 'mirrored + rotated 90°', 8: 'rotated 270° cw' },
   resolution_unit: { 1: 'none', 2: 'inches', 3: 'centimeters' },
@@ -31,32 +51,89 @@ const ENUMS = {
   photometric_interpretation: { 0: 'white is zero', 1: 'black is zero', 2: 'rgb', 3: 'palette', 4: 'transparency mask', 5: 'cmyk', 6: 'ycbcr', 8: 'cielab' },
 };
 
-function formatExifValue(key, value) {
+// unit templates: {v} is the value; 'reciprocal' is the one named
+// transform templates can't express (1/125s), still data-selected.
+export const UNIT_FORMATS = {
+  f_number: 'f/{v}', max_aperture_value: 'f/{v}',
+  focal_length: '{v}mm', focal_length_35mm: '{v}mm (35mm equiv)',
+  iso_speed: 'ISO {v}', digital_zoom_ratio: '{v}×',
+  subject_distance: '{v}m', gps_altitude: '{v}m',
+  exposure_time: { transform: 'reciprocal-seconds' },
+  exposure_bias_value: { transform: 'signed-ev' },
+  flash: { transform: 'flash-bit' },
+};
+
+export function formatValue(key, value, formats = {}) {
   if (value && typeof value === 'object' && !Array.isArray(value) && 'bytes' in value) {
     return `${value.bytes} bytes (not decoded)`;
   }
-  if (ENUMS[key] && ENUMS[key][value] !== undefined) return ENUMS[key][value];
-  switch (key) {
-    case 'f_number': case 'max_aperture_value': return `f/${value}`;
-    case 'exposure_time': return value < 1 && value > 0 ? `1/${Math.round(1 / value)}s` : `${value}s`;
-    case 'focal_length': case 'focal_length_35mm': return `${value}mm${key.endsWith('35mm') ? ' (35mm equiv)' : ''}`;
-    case 'iso_speed': return `ISO ${value}`;
-    case 'exposure_bias_value': return `${value > 0 ? '+' : ''}${value} EV`;
-    case 'digital_zoom_ratio': return `${value}×`;
-    case 'subject_distance': return `${value}m`;
-    case 'flash': {
-      if (typeof value !== 'number') return String(value);
-      const fired = value & 1;
-      return fired ? 'fired' : 'did not fire';
-    }
-    case 'x_resolution': case 'y_resolution':
-    case 'focal_plane_x_resolution': case 'focal_plane_y_resolution':
-      return `${value}`;
-    case 'gps_altitude': return `${value}m`;
-    default:
-      return Array.isArray(value) ? value.join(', ') : String(value);
+  const enums = { ...ENUMS, ...(formats.enums ?? {}) };
+  if (enums[key] && enums[key][value] !== undefined) return enums[key][value];
+  const unit = { ...UNIT_FORMATS, ...(formats.units ?? {}) }[key];
+  if (typeof unit === 'string') return unit.replace('{v}', value);
+  if (unit?.transform === 'reciprocal-seconds') {
+    return value < 1 && value > 0 ? `1/${Math.round(1 / value)}s` : `${value}s`;
   }
+  if (unit?.transform === 'signed-ev') return `${value > 0 ? '+' : ''}${value} EV`;
+  if (unit?.transform === 'flash-bit') {
+    return typeof value === 'number' ? (value & 1 ? 'fired' : 'did not fire') : String(value);
+  }
+  return Array.isArray(value) ? value.join(', ') : String(value);
 }
+
+const getPath = (obj, path) => path.split('.').reduce((o, k) => o?.[k], obj);
+export const interpolate = (template, fact) =>
+  String(template).replace(/\{([\w.]+)\}/g, (_, path) => {
+    const v = getPath(fact, path);
+    return v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  });
+
+const row = (label, value, detail) =>
+  ({ label: String(label), value: String(value), ...(detail ? { detail: String(detail) } : {}) });
+
+// --- declarative row modes ---
+
+const ROW_MODES = {
+  // key/value facts: label from value.key, value formatted by key
+  kv: (spec, facts, presenter) => facts.map(f => row(
+    humanize(f.value.key),
+    formatValue(f.value.key, f.value.value, presenter.formats),
+    spec.detail === false ? undefined : f.source)),
+
+  // one row per fact, templates against the fact
+  each: (spec, facts) => facts.map(f => row(
+    (() => {
+      let label = interpolate(spec.label ?? '{source}', f);
+      if (spec.labelStripPattern) label = label.replace(new RegExp(spec.labelStripPattern), '');
+      if (spec.labelHumanize) label = label.replace(/[._]/g, ' ');
+      return label;
+    })(),
+    interpolate(spec.value ?? '{value}', f),
+    spec.detail ? interpolate(spec.detail, f) : undefined)),
+
+  // group facts, count + byte total per group
+  aggregate: (spec, facts) => {
+    const groups = new Map();
+    for (const f of facts) {
+      const key = getPath(f, spec.groupBy ?? 'value.type');
+      const cur = groups.get(key) ?? { count: 0, bytes: 0, first: f.offset };
+      cur.count++;
+      cur.bytes += getPath(f, spec.bytesFrom ?? 'value.length') ?? 0;
+      groups.set(key, cur);
+    }
+    return [...groups.entries()].map(([key, v]) => row(
+      spec.labelMap?.[key] ?? key,
+      v.count > 1 ? `${v.count} × · ${v.bytes} bytes total` : `${v.bytes} bytes`,
+      `first at offset ${v.first}`));
+  },
+
+  // fixed field list per fact; `when` names a value field that must exist
+  fields: (spec, facts) => facts.flatMap(f => spec.fields
+    .filter(field => !field.when || getPath(f, field.when) !== undefined)
+    .map(field => row(field.label,
+      interpolate(field.value, f),
+      field.detail ? interpolate(field.detail, f) : undefined))),
+};
 
 const JPEG_MARKERS = {
   ffd8: 'SOI start of image', ffe0: 'APP0 jfif', ffe1: 'APP1 exif/xmp', ffe2: 'APP2 icc',
@@ -67,30 +144,26 @@ const JPEG_MARKERS = {
   ffd9: 'EOI end of image',
 };
 
-const row = (label, value, detail) => ({ label, value: String(value), ...(detail ? { detail } : {}) });
-const kvRows = facts => facts.map(f => row(humanize(f.value.key), formatExifValue(f.value.key, f.value.value), f.source));
+// --- the registry: declarative unless marked programmatic ---
 
-// presenter registry: order is claim priority.
 export const PRESENTERS = [
   {
     id: 'image', title: 'image',
-    claims: f => f.kind === 'image.dimensions',
-    render: facts => facts.map(f => row('dimensions',
-      `${f.value.width} × ${f.value.height}`,
-      [f.value.bit_depth ? `${f.value.bit_depth}-bit` : null,
-       f.value.alpha ? 'alpha' : null, f.value.animation ? 'animated' : null]
-        .filter(Boolean).join(', ') || f.source)),
+    claims: { kinds: ['image.dimensions'] },
+    rows: { mode: 'fields', fields: [
+      { label: 'dimensions', value: '{value.width} × {value.height}', detail: '{source}' },
+    ] },
   },
   {
     id: 'when', title: 'when',
-    claims: f => f.kind === 'meta.timestamp',
-    render: facts => [...facts]
-      .sort((a, b) => String(a.value).localeCompare(String(b.value)))
-      .map(f => row(f.source.replace(/^[^.]+\./, '').replace(/[._]/g, ' '), f.value, f.source)),
+    claims: { kinds: ['meta.timestamp'] },
+    sortBy: 'value',
+    rows: { mode: 'each', label: '{source}', labelStripPattern: '^[^.]+\\.', labelHumanize: true, value: '{value}', detail: '{source}' },
   },
   {
     id: 'location', title: 'location',
-    claims: f => f.kind === 'meta.gps',
+    claims: { kinds: ['meta.gps'] },
+    // programmatic: map link + conditional rows
     render: facts => facts.flatMap(f => [
       row('coordinates', `${f.value.latitude}, ${f.value.longitude}`,
         `https://www.openstreetmap.org/?mlat=${f.value.latitude}&mlon=${f.value.longitude}#map=15/${f.value.latitude}/${f.value.longitude}`),
@@ -100,12 +173,13 @@ export const PRESENTERS = [
   },
   {
     id: 'camera', title: 'camera & exif',
-    claims: f => ['meta:text:exif', 'meta:number:exif', 'meta:camera:exif', 'meta:maker-note:exif', 'meta:embedded-thumbnail:exif'].includes(f.cap),
-    render: kvRows,
+    claims: { caps: ['meta:text:exif', 'meta:number:exif', 'meta:camera:exif', 'meta:maker-note:exif', 'meta:embedded-thumbnail:exif'] },
+    rows: { mode: 'kv' },
   },
   {
     id: 'color', title: 'color profile',
-    claims: f => f.kind === 'meta.icc',
+    claims: { kinds: ['meta.icc'] },
+    // programmatic: conditional rows + the profile-date caveat
     render: facts => facts.flatMap(f => [
       ...(f.value.description ? [row('profile', f.value.description, f.source)] : []),
       ...(f.value.profile_name && f.value.profile_name !== f.value.description
@@ -117,72 +191,59 @@ export const PRESENTERS = [
   },
   {
     id: 'xmp', title: 'xmp',
-    claims: f => f.cap?.startsWith('meta:xmp:'),
-    render: kvRows,
+    claims: { caps: ['meta:xmp:*'] },
+    rows: { mode: 'kv' },
   },
   {
     id: 'provenance', title: 'provenance',
-    claims: f => f.cap?.startsWith('provenance:'),
-    render: kvRows,
+    claims: { caps: ['provenance:*'] },
+    rows: { mode: 'kv' },
   },
   {
     id: 'audio', title: 'audio',
-    claims: f => f.kind === 'audio.format',
-    render: facts => facts.map(f => row('stream',
-      `${f.value.channels}ch · ${f.value.sample_rate}hz · ${f.value.bits_per_sample}-bit`, f.source)),
+    claims: { kinds: ['audio.format'] },
+    rows: { mode: 'fields', fields: [
+      { label: 'stream', value: '{value.channels}ch · {value.sample_rate}hz · {value.bits_per_sample}-bit', detail: '{source}' },
+    ] },
   },
   {
     id: 'entries', title: 'entries',
-    claims: f => f.kind === 'structure.entry',
-    render: facts => facts.map(f => row(f.value.name,
-      `${f.value.size} bytes`, f.value.modified ? `modified ${f.value.modified}` : undefined)),
+    claims: { kinds: ['structure.entry'] },
+    rows: { mode: 'each', label: '{value.name}', value: '{value.size} bytes', detail: 'modified {value.modified}' },
   },
   {
     id: 'structure', title: 'structure',
-    claims: f => f.kind === 'structure.chunk',
-    render: facts => {
-      const byType = new Map();
-      for (const f of facts) {
-        const t = f.value.type;
-        const cur = byType.get(t) ?? { count: 0, bytes: 0, first: f.offset };
-        cur.count++; cur.bytes += f.value.length ?? 0;
-        byType.set(t, cur);
-      }
-      return [...byType.entries()].map(([type, v]) => row(
-        JPEG_MARKERS[type] ?? type,
-        v.count > 1 ? `${v.count} × · ${v.bytes} bytes total` : `${v.bytes} bytes`,
-        `first at offset ${v.first}`));
-    },
+    claims: { kinds: ['structure.chunk'] },
+    rows: { mode: 'aggregate', groupBy: 'value.type', bytesFrom: 'value.length', labelMap: JPEG_MARKERS },
   },
   {
     id: 'strings', title: 'interesting strings',
-    claims: f => f.kind.startsWith('string.'),
-    render: facts => facts.map(f => row(f.kind.replace('string.', ''), f.value, `offset ${f.offset}`)),
+    claims: { kinds: ['string.*'] },
+    rows: { mode: 'each', label: '{kind}', labelStripPattern: '^string\\.', value: '{value}', detail: 'offset {offset}' },
   },
   {
     id: 'metadata', title: 'metadata',
-    claims: f => f.kind === 'meta.text' || (f.kind === 'meta.number' && f.value?.key),
-    render: kvRows,
+    claims: { kinds: ['meta.text'], kvNumbers: true },
+    rows: { mode: 'kv' },
   },
   {
     id: 'bytes', title: 'bytes',
-    claims: f => f.kind === 'hash' || f.kind === 'bytes.entropy' || f.kind === 'bytes.embedded' ||
-                 (f.kind === 'meta.number' && !f.value?.key),
+    claims: { kinds: ['hash', 'bytes.entropy', 'bytes.embedded'], bareNumbers: true },
+    // programmatic: entropy interpretation + spike aggregation
     render: facts => {
       const spikes = facts.filter(f => f.source.endsWith('entropy-window'));
-      const rest = facts.filter(f => !f.source.endsWith('entropy-window'));
-      const rows = rest.map(f => {
-      if (f.kind === 'hash') return row(f.source.replace('generic.', ''), f.value);
-      if (f.kind === 'bytes.entropy') return row('entropy',
-        `${f.value} bits/byte`, f.value > 7.9 ? 'near-maximal: compressed/encrypted/packed' : undefined);
-      if (f.kind === 'bytes.embedded') return row('embedded signature', f.value, `offset ${f.offset}`);
-      if (f.source === 'generic.string-count') return row('strings found', f.value,
-        f.value >= 800 ? 'count capped' : undefined);
-      return row(humanize(f.source.replace(/^[^.]+\./, '')), f.value);
+      const rows = facts.filter(f => !f.source.endsWith('entropy-window')).map(f => {
+        if (f.kind === 'hash') return row(f.source.replace('generic.', ''), f.value);
+        if (f.kind === 'bytes.entropy') return row('entropy', `${f.value} bits/byte`,
+          f.value > 7.9 ? 'near-maximal: compressed/encrypted/packed' : undefined);
+        if (f.kind === 'bytes.embedded') return row('embedded signature', f.value, `offset ${f.offset}`);
+        if (f.source === 'generic.string-count') return row('strings found', f.value,
+          f.value >= 800 ? 'count capped' : undefined);
+        return row(humanize(f.source.replace(/^[^.]+\./, '')), f.value);
       });
       if (spikes.length) {
-        const max = Math.max(...spikes.map(s => s.value));
-        rows.push(row('high-entropy regions', `${spikes.length} window(s), max ${max} bits/byte`,
+        rows.push(row('high-entropy regions',
+          `${spikes.length} window(s), max ${Math.max(...spikes.map(s => s.value))} bits/byte`,
           `first at offset ${spikes[0].offset}`));
       }
       return rows;
@@ -190,19 +251,71 @@ export const PRESENTERS = [
   },
 ];
 
-export function present(report) {
+// --- claiming + validation ---
+
+const matchPattern = (pattern, value) =>
+  pattern.endsWith('*') ? String(value).startsWith(pattern.slice(0, -1)) : pattern === value;
+
+export function claimsFact(presenter, fact) {
+  const c = presenter.claims ?? {};
+  if (c.caps?.some(p => matchPattern(p, fact.cap))) return true;
+  if (c.kinds?.some(p => matchPattern(p, fact.kind))) return true;
+  if (c.kvNumbers && fact.kind === 'meta.number' && fact.value?.key) return true;
+  if (c.bareNumbers && fact.kind === 'meta.number' && !fact.value?.key) return true;
+  return false;
+}
+
+// a custom presenter from outside the process must be pure data:
+// no functions anywhere, known row mode, bounded size.
+export function validatePresenter(p) {
+  const errors = [];
+  if (!p || typeof p !== 'object') return ['presenter must be an object'];
+  if (!p.id || typeof p.id !== 'string') errors.push('id required');
+  if (!p.title || typeof p.title !== 'string') errors.push('title required');
+  if (!p.claims || (!p.claims.caps?.length && !p.claims.kinds?.length)) {
+    errors.push('claims.caps or claims.kinds required');
+  }
+  if (p.render !== undefined) errors.push('render is programmatic; custom presenters are declarative only');
+  if (!p.rows || !ROW_MODES[p.rows.mode]) {
+    errors.push(`rows.mode must be one of ${Object.keys(ROW_MODES).join(', ')}`);
+  }
+  const walk = v => {
+    if (typeof v === 'function') errors.push('functions are not allowed in a declarative presenter');
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(p);
+  if (JSON.stringify(p).length > 16384) errors.push('presenter definition too large');
+  return errors;
+}
+
+// serializable view of the registry for /api/presenters
+export function describePresenters(presenters = PRESENTERS) {
+  return presenters.map(p => ({
+    id: p.id, title: p.title, claims: p.claims,
+    kind: p.render ? 'programmatic' : 'declarative',
+    ...(p.rows ? { rows: p.rows } : {}),
+    ...(p.sortBy ? { sortBy: p.sortBy } : {}),
+  }));
+}
+
+export function present(report, customPresenters = []) {
+  const registry = [...customPresenters, ...PRESENTERS];
   const unclaimed = [...report.facts];
   const sections = [];
-  for (const p of PRESENTERS) {
+  for (const p of registry) {
     const claimed = [];
     for (let i = unclaimed.length - 1; i >= 0; i--) {
-      if (p.claims(unclaimed[i])) claimed.unshift(unclaimed.splice(i, 1)[0]);
+      if (claimsFact(p, unclaimed[i])) claimed.unshift(unclaimed.splice(i, 1)[0]);
     }
     if (!claimed.length) continue;
+    if (p.sortBy) claimed.sort((a, b) =>
+      String(getPath(a, p.sortBy)).localeCompare(String(getPath(b, p.sortBy))));
     sections.push({
       id: p.id, title: p.title,
       caps: [...new Set(claimed.map(f => f.cap))],
-      rows: p.render(claimed, report),
+      rows: p.render
+        ? p.render(claimed, report, { row, formatValue, humanize })
+        : ROW_MODES[p.rows.mode](p.rows, claimed, p),
     });
   }
   if (unclaimed.length) {

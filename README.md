@@ -55,6 +55,17 @@ cap. hostile files are the input class.
   they require; the file's advertised caps decide whether
   an audit can run.
 - **facts** are `{ kind, value, source, cap, offset? }`.
+- **presenters** claim facts by cap and render human sections
+  (`report.presentation`). declarative first: a presenter is
+  data — claims, row mode (`kv` / `each` templates /
+  `aggregate` / `fields`), enum + unit formatters — so custom
+  presenters are plain json (`GET /api/presenters` lists the
+  registry; `POST /api/dig` accepts `x-presenters:
+  base64url(json)` definitions that claim ahead of the
+  built-ins). programmatic second: a presenter may carry a
+  `render()` escape hatch in-process for what templates can't
+  say (map links, conditional rows); code is never accepted
+  over the wire.
 - **patterns** run over facts + identity: mismatch,
   timestamp disagreement, embedded files, trailing data,
   interesting strings, entropy spikes, metadata absence,
