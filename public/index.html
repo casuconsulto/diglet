@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>diglet</title>
+<meta name="description" content="drop a file in. diglet identifies it, extracts what it carries, and surfaces patterns.">
+<meta property="og:title" content="diglet">
+<meta property="og:description" content="an applet that digs: file identification, metadata extraction, pattern findings.">
+<style>
+  :root { color-scheme: light dark; --fg: #1a1a1a; --bg: #fafafa; --line: #8884; --accent: #0a7d3b; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e8e8e8; --bg: #141414; --accent: #39ff88; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 28px; margin: 8px 0 0; text-transform: lowercase; }
+  #drop { border: 2px dashed var(--line); border-radius: 12px; padding: 40px 16px; text-align: center; margin: 16px 0; cursor: pointer; }
+  #drop.over { border-color: var(--accent); }
+  .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); }
+  .tabs button { background: none; border: 1px solid var(--line); border-bottom: none; color: inherit;
+    padding: 8px 14px; font: inherit; cursor: pointer; border-radius: 8px 8px 0 0; margin-right: 4px; }
+  .tabs button[aria-selected="true"] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+  section { padding: 12px 2px; overflow-wrap: anywhere; }
+  code, pre { font-family: ui-monospace, monospace; font-size: 13px; }
+  pre { white-space: pre-wrap; }
+  .cap { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; margin: 2px; font-size: 13px; }
+  .sev-high::before { content: "▲ "; } .sev-medium::before { content: "● "; } .sev-low::before { content: "○ "; }
+  li { margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>diglet</h1>
+  <div id="drop" tabindex="0" role="button" aria-label="drop a file or tap to choose">
+    drop a file here, or tap to choose one
+    <input type="file" id="pick" hidden>
+  </div>
+  <div id="out" hidden>
+    <p id="headline"></p>
+    <div class="tabs" role="tablist">
+      <button role="tab" data-pane="patterns" aria-selected="true">patterns</button>
+      <button role="tab" data-pane="facts" aria-selected="false">facts</button>
+      <button role="tab" data-pane="caps" aria-selected="false">caps</button>
+      <button role="tab" data-pane="json" aria-selected="false">json</button>
+    </div>
+    <section id="pane-patterns"></section>
+    <section id="pane-facts" hidden></section>
+    <section id="pane-caps" hidden></section>
+    <section id="pane-json" hidden><pre id="raw"></pre></section>
+  </div>
+</main>
+<script>
+const drop = document.getElementById('drop'), pick = document.getElementById('pick');
+drop.addEventListener('click', () => pick.click());
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') pick.click(); });
+for (const ev of ['dragover', 'dragenter']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
+for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); });
+drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) dig(f); });
+pick.addEventListener('change', () => { if (pick.files[0]) dig(pick.files[0]); });
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+  document.querySelectorAll('section[id^="pane-"]').forEach(s => s.hidden = s.id !== 'pane-' + b.dataset.pane);
+}));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function dig(file) {
+  drop.textContent = 'digging…';
+  try {
+    const res = await fetch('/api/dig', { method: 'POST', headers: { 'x-filename': encodeURIComponent(file.name) }, body: file });
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || res.status);
+    document.getElementById('out').hidden = false;
+    document.getElementById('headline').textContent =
+      `${r.filename} — ${r.size} bytes — ${r.identity.format ?? 'unknown format'} (${r.identity.mime})` +
+      (r.identity.extension_match === false ? ` — extension .${r.identity.extension} does not match` : '');
+    document.getElementById('pane-patterns').innerHTML = r.patterns.length
+      ? '<ul>' + r.patterns.map(p => `<li class="sev-${p.severity}"><strong>${esc(p.id)}</strong> (${p.severity}): ${esc(p.summary)}</li>`).join('') + '</ul>'
+      : '<p>nothing surfaced.</p>';
+    document.getElementById('pane-facts').innerHTML = '<ul>' + r.facts.map(f =>
+      `<li><code>${esc(f.kind)}</code> ${esc(f.source)}: ${esc(typeof f.value === 'object' ? JSON.stringify(f.value) : f.value)}</li>`).join('') + '</ul>';
+    document.getElementById('pane-caps').innerHTML = r.caps.map(c => `<span class="cap">${esc(c)}</span>`).join('');
+    document.getElementById('raw').textContent = JSON.stringify(r, null, 2);
+  } catch (err) {
+    document.getElementById('out').hidden = false;
+    document.getElementById('headline').textContent = 'dig failed: ' + err.message;
+  } finally {
+    drop.textContent = 'drop a file here, or tap to choose one';
+  }
+}
+</script>
+</body>
+</html>

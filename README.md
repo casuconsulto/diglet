@@ -1,0 +1,72 @@
+# diglet
+
+an applet that digs. drop any file in; diglet identifies what
+it actually is, extracts everything interesting its format
+carries, and surfaces patterns across the facts.
+
+layer 0: identification + extraction + patterns. audits are
+layer 1, a later layer that will declare requirements
+against the capability vocabulary defined here.
+
+## run it
+
+```
+node bin/diglet.js photo.jpg          # human summary
+node bin/diglet.js --json photo.jpg   # full report
+cat file.bin | node bin/diglet.js -   # stdin
+npm start                             # http api + drop zone on :8787
+npm test                              # test suite
+```
+
+no dependencies, no external binaries. node >= 20 builtins
+only; parsing is done in code.
+
+## api
+
+stateless: bytes in, report out, bytes discarded. nothing is
+stored, no temp files, no content in logs.
+
+- `POST /api/dig` — raw file bytes as the body, filename in
+  the `x-filename` header (or `?filename=`). returns the
+  report json. 64mb cap.
+- `GET /` — drop-zone page over the same api.
+- `GET /api/plugins` — plugin list.
+- `GET /healthz`
+
+the parse runs in a worker thread with a time and memory
+cap. hostile files are the input class.
+
+## how it works
+
+- **identification** by magic bytes first. the extension is
+  a hint; extension-vs-magic mismatch is a finding.
+- **filetype plugins** extract normalized facts and
+  advertise capabilities from observation — what this file
+  actually has, not what the format could carry. v1: png,
+  jpeg (exif), wav, mp3 (id3), pdf, zip, plus a generic
+  extractor that runs on everything (hashes, entropy,
+  strings, embedded-signature carving).
+- **caps** are structured `domain:kind:source`, e.g.
+  `meta:timestamp:exif`, `container:entries:zip`. layer 1
+  audits will state the information type and source type
+  they require; the file's advertised caps decide whether
+  an audit can run.
+- **facts** are `{ kind, value, source, cap, offset? }`.
+- **patterns** run over facts + identity: mismatch,
+  timestamp disagreement, embedded files, trailing data,
+  interesting strings, entropy spikes, metadata absence,
+  truncation. a pattern is a finding with evidence, not a
+  verdict.
+
+## layout
+
+- `src/dig.js` — core: bytes in, report out
+- `src/identify.js` — magic sniffing, extension hints
+- `src/plugins.js` — filetype extractors + generic
+- `src/patterns.js` — pattern layer over facts
+- `src/run.js` / `src/worker.js` — sandboxed parse
+- `src/server.js` — stateless http api + drop zone
+- `bin/diglet.js` — cli
+- `test/` — synthetic-fixture test suite
+
+spec: `diglet.md` in the casuconsulto specs repo.
