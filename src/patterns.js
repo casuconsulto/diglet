@@ -60,6 +60,13 @@ export function runPatterns({ identity, size, caps, facts, logicalEnd, truncated
       foreign.slice(0, 20).map(f => ({ format: f.value, offset: f.offset }))));
   }
 
+  const gps = facts.filter(f => f.kind === 'meta.gps');
+  if (gps.length) {
+    out.push(finding('gps-coordinates-embedded', 'medium',
+      'gps coordinates are embedded in the file metadata',
+      gps.map(g => g.value)));
+  }
+
   const interesting = facts.filter(f => f.kind.startsWith('string.'));
   if (interesting.length) {
     const byKind = {};
@@ -70,7 +77,10 @@ export function runPatterns({ identity, size, caps, facts, logicalEnd, truncated
   }
 
   const overall = facts.find(f => f.source === 'generic.entropy');
-  if (overall && overall.value > 7.9 && size > 4096) {
+  // compressed formats are supposed to look like noise; entropy only
+  // means something when the format doesn't explain it
+  const compressedFormat = ['png', 'jpeg', 'webp', 'gif', 'mp3', 'zip', 'gzip'].includes(identity.format);
+  if (overall && overall.value > 7.9 && size > 4096 && !compressedFormat) {
     out.push(finding('near-maximal-entropy', 'medium',
       `overall entropy ${overall.value} bits/byte: compressed, encrypted, or packed content`,
       [{ entropy: overall.value, size }]));

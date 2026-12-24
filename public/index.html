@@ -31,23 +31,36 @@
   .cap { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; margin: 2px; font-size: 13px; }
   .sev-high::before { content: "▲ "; } .sev-medium::before { content: "● "; } .sev-low::before { content: "○ "; }
   li { margin: 6px 0; }
+  #preview img, #preview video { max-width: 100%; max-height: 60vh; display: block; }
+  #preview iframe { width: 100%; height: 60vh; border: 1px solid var(--line); }
+  #preview audio { width: 100%; }
+  .actions { margin: 10px 0; display: flex; gap: 8px; flex-wrap: wrap; }
+  .actions button { font: inherit; padding: 8px 14px; border: 1px solid var(--line);
+    border-radius: 8px; background: none; color: inherit; cursor: pointer; }
 </style>
 </head>
 <body>
 <main>
   <h1>diglet</h1>
   <div id="drop" tabindex="0" role="button" aria-label="drop a file or tap to choose">
-    drop a file here, or tap to choose one
+    <span id="drop-label">drop a file here, or tap to choose one</span>
     <input type="file" id="pick" hidden>
   </div>
   <div id="out" hidden>
     <p id="headline"></p>
+    <div id="preview"></div>
+    <div class="actions">
+      <button id="dl-report" type="button">download report with file embedded</button>
+      <button id="dl-json" type="button">download json</button>
+    </div>
     <div class="tabs" role="tablist">
+      <button role="tab" data-pane="file" aria-selected="false">file</button>
       <button role="tab" data-pane="patterns" aria-selected="true">patterns</button>
       <button role="tab" data-pane="facts" aria-selected="false">facts</button>
       <button role="tab" data-pane="caps" aria-selected="false">caps</button>
       <button role="tab" data-pane="json" aria-selected="false">json</button>
     </div>
+    <section id="pane-file" hidden><div id="file-note"></div></section>
     <section id="pane-patterns"></section>
     <section id="pane-facts" hidden></section>
     <section id="pane-caps" hidden></section>
@@ -67,12 +80,76 @@ document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click
   document.querySelectorAll('section[id^="pane-"]').forEach(s => s.hidden = s.id !== 'pane-' + b.dataset.pane);
 }));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// the file is captured client-side only: an object url for preview and,
+// on download, a data url baked into a self-contained report page.
+// the server still receives bytes once for the dig and discards them;
+// nothing about the file is stored anywhere by diglet.
+let captured = null; // { file, url, report }
+function showPreview(file, url) {
+  const box = document.getElementById('preview');
+  const type = file.type || '';
+  if (type.startsWith('image/')) box.innerHTML = `<img src="${url}" alt="${esc(file.name)}">`;
+  else if (type.startsWith('video/')) box.innerHTML = `<video src="${url}" controls></video>`;
+  else if (type.startsWith('audio/')) box.innerHTML = `<audio src="${url}" controls></audio>`;
+  else if (type === 'application/pdf' || type.startsWith('text/')) box.innerHTML = `<iframe src="${url}" title="${esc(file.name)}"></iframe>`;
+  else box.innerHTML = '';
+  document.getElementById('file-note').innerHTML =
+    `<p>${esc(file.name)} — ${file.size} bytes${type ? ' — ' + esc(type) : ''}</p>` +
+    `<p>held in this tab only. <a href="${url}" download="${esc(file.name)}">download the original</a></p>`;
+}
+function download(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+document.getElementById('dl-json').addEventListener('click', () => {
+  if (!captured?.report) return;
+  download(captured.file.name + '.diglet.json',
+    new Blob([JSON.stringify(captured.report, null, 2)], { type: 'application/json' }));
+});
+document.getElementById('dl-report').addEventListener('click', async () => {
+  if (!captured?.report) return;
+  const { file, report } = captured;
+  const dataUrl = await new Promise((res, rej) => {
+    const rd = new FileReader();
+    rd.onload = () => res(rd.result);
+    rd.onerror = rej;
+    rd.readAsDataURL(file);
+  });
+  const type = file.type || report.identity.mime || '';
+  const embed = type.startsWith('image/')
+    ? `<img src="${dataUrl}" alt="${esc(file.name)}" style="max-width:100%">`
+    : type.startsWith('video/') ? `<video src="${dataUrl}" controls style="max-width:100%"></video>`
+    : type.startsWith('audio/') ? `<audio src="${dataUrl}" controls></audio>`
+    : `<p><a href="${dataUrl}" download="${esc(file.name)}">download ${esc(file.name)}</a> (embedded)</p>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>diglet report — ${esc(file.name)}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:0 auto;padding:16px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}</style></head><body>
+<h1>diglet report</h1>
+<p>${esc(file.name)} — ${report.size} bytes — ${esc(report.identity.format ?? 'unknown')} (${esc(report.identity.mime)})</p>
+${embed}
+<h2>patterns</h2>
+${report.patterns.length ? '<ul>' + report.patterns.map(p => `<li><strong>${esc(p.id)}</strong> (${esc(p.severity)}): ${esc(p.summary)}</li>`).join('') + '</ul>' : '<p>nothing surfaced.</p>'}
+<h2>caps</h2><p>${report.caps.map(esc).join(' ')}</p>
+<h2>facts</h2><ul>${report.facts.map(f => `<li><code>${esc(f.kind)}</code> ${esc(f.source)}: ${esc(typeof f.value === 'object' ? JSON.stringify(f.value) : f.value)}</li>`).join('')}</ul>
+<h2>json</h2><pre>${esc(JSON.stringify(report, null, 2))}</pre>
+</body></html>`;
+  download(file.name + '.diglet.html', new Blob([html], { type: 'text/html' }));
+});
 async function dig(file) {
-  drop.textContent = 'digging…';
+  const label = document.getElementById('drop-label');
+  label.textContent = 'digging…';
+  if (captured?.url) URL.revokeObjectURL(captured.url);
+  captured = { file, url: URL.createObjectURL(file), report: null };
+  showPreview(file, captured.url);
   try {
     const res = await fetch('/api/dig', { method: 'POST', headers: { 'x-filename': encodeURIComponent(file.name) }, body: file });
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || res.status);
+    captured.report = r;
     document.getElementById('out').hidden = false;
     document.getElementById('headline').textContent =
       `${r.filename} — ${r.size} bytes — ${r.identity.format ?? 'unknown format'} (${r.identity.mime})` +
@@ -88,7 +165,7 @@ async function dig(file) {
     document.getElementById('out').hidden = false;
     document.getElementById('headline').textContent = 'dig failed: ' + err.message;
   } finally {
-    drop.textContent = 'drop a file here, or tap to choose one';
+    label.textContent = 'drop a file here, or tap to choose one';
   }
 }
 </script>

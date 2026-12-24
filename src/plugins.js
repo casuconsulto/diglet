@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { SIGNATURES } from './identify.js';
+import { exifFacts, iccFacts, xmpFacts } from './exif.js';
 
 const fact = (kind, value, source, cap, offset) =>
   ({ kind, value, source, cap, ...(offset !== undefined ? { offset } : {}) });
@@ -165,8 +166,38 @@ export const png = {
         const iso = `${u16be(bytes, d)}-${String(bytes[d + 2]).padStart(2, '0')}-${String(bytes[d + 3]).padStart(2, '0')}T${String(bytes[d + 4]).padStart(2, '0')}:${String(bytes[d + 5]).padStart(2, '0')}:${String(bytes[d + 6]).padStart(2, '0')}Z`;
         facts.push(fact('meta.timestamp', iso, 'png.time', 'meta:timestamp:png-time', o));
       } else if (type === 'eXIf') {
-        caps.add('meta:exif:png');
-        facts.push(...parseExif(bytes.subarray(d, d + len), 'png.exif', o));
+        const r = exifFacts(bytes.subarray(d, d + len), 'png.exif', o);
+        if (r.facts.length) caps.add('meta:exif:png');
+        for (const c of r.caps) caps.add(c);
+        facts.push(...r.facts);
+      } else if (type === 'iCCP' && len > 2) {
+        const nul = bytes.indexOf(0, d);
+        if (nul > d && nul < d + len) {
+          caps.add('meta:icc:png');
+          const profileName = latin1(bytes, d, nul);
+          try {
+            const profile = inflateSync(bytes.subarray(nul + 2, d + len), { maxOutputLength: 4 << 20 });
+            const icc = iccFacts(profile, 'png.icc', o);
+            if (icc.length) icc[0].value.profile_name = profileName;
+            else facts.push(fact('meta.icc', { profile_name: profileName, size: profile.length }, 'png.icc', 'meta:icc:png', o));
+            facts.push(...icc);
+          } catch {
+            facts.push(fact('meta.icc', { profile_name: profileName }, 'png.icc', 'meta:icc:png', o));
+          }
+        }
+      } else if (type === 'caBX' || type === 'caNv') {
+        caps.add('provenance:c2pa:png');
+        facts.push(fact('meta.text', { key: 'c2pa_manifest_box', value: `${type} ${len} bytes` }, 'png.c2pa', 'provenance:c2pa:png', o));
+      }
+      if (type === 'iTXt' && len > 0) {
+        const nul = bytes.indexOf(0, d);
+        if (nul > d && latin1(bytes, d, nul) === 'XML:com.adobe.xmp') {
+          caps.add('meta:xmp:png');
+          const packet = utf8(bytes, nul + 1, d + len).replace(/^[\x00-\x1f]+/, '');
+          const xf = xmpFacts(packet, 'png.xmp', o);
+          for (const f of xf) caps.add(f.cap);
+          facts.push(...xf);
+        }
       }
       o += 12 + len;
       if (type === 'IEND') { logicalEnd = o; break; }
@@ -177,48 +208,12 @@ export const png = {
 
 // ---------- jpeg + exif ----------
 
-const EXIF_TAGS = { 0x010f: 'make', 0x0110: 'model', 0x0131: 'software', 0x0132: 'datetime', 0x9003: 'datetime_original', 0x9004: 'datetime_digitized', 0x9286: 'user_comment' };
-
-function parseExif(tiff, source, baseOffset = 0) {
-  const facts = [];
-  try {
-    const le = tiff[0] === 0x49 && tiff[1] === 0x49;
-    const u16 = o => le ? u16le(tiff, o) : u16be(tiff, o);
-    const u32 = o => le ? u32le(tiff, o) : u32be(tiff, o);
-    if (u16(2) !== 42) return facts;
-    const readIfd = (off, depth) => {
-      if (depth > 3 || off + 2 > tiff.length) return;
-      const n = u16(off);
-      for (let i = 0; i < n; i++) {
-        const e = off + 2 + i * 12;
-        if (e + 12 > tiff.length) return;
-        const tag = u16(e), type = u16(e + 2), count = u32(e + 4);
-        const sizes = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8 };
-        const total = (sizes[type] ?? 1) * count;
-        const vo = total <= 4 ? e + 8 : u32(e + 8);
-        if (tag === 0x8769) { readIfd(u32(e + 8), depth + 1); continue; } // exif sub-ifd
-        const name = EXIF_TAGS[tag];
-        if (!name || vo + Math.min(total, 512) > tiff.length) continue;
-        const raw = latin1(tiff, vo, vo + Math.min(total, 512)).replace(/\0+$/, '').trim();
-        if (!raw) continue;
-        if (name.startsWith('datetime')) {
-          const iso = raw.replace(/^(\d{4}):(\d{2}):(\d{2}) /, '$1-$2-$3T');
-          facts.push(fact('meta.timestamp', iso, `${source}.${name}`, 'meta:timestamp:exif', baseOffset));
-        } else {
-          facts.push(fact('meta.text', { key: name, value: raw.slice(0, 500) }, `${source}.${name}`, 'meta:text:exif', baseOffset));
-        }
-      }
-    };
-    readIfd(u32(4), 0);
-  } catch { /* hostile exif: facts so far stand */ }
-  return facts;
-}
-
 export const jpeg = {
   id: 'jpeg', formats: ['jpeg'],
   extract(bytes) {
     const caps = new Set(['structure:segments:jpeg']);
     const facts = [];
+    const iccParts = [];
     let o = 2, logicalEnd = null, truncated = false;
     while (o + 4 <= bytes.length) {
       if (bytes[o] !== 0xff) break;
@@ -238,11 +233,22 @@ export const jpeg = {
         caps.add('image:dimensions:jpeg');
         facts.push(fact('image.dimensions', { height: u16be(bytes, d + 1), width: u16be(bytes, d + 3) }, 'jpeg.sof', 'image:dimensions:jpeg', o));
       } else if (marker === 0xe1 && latin1(bytes, d, d + 6) === 'Exif\0\0') {
-        caps.add('meta:exif:jpeg');
-        const exifFacts = parseExif(bytes.subarray(d + 6, d + segLen), 'jpeg.exif', o);
-        if (exifFacts.some(f => f.kind === 'meta.timestamp')) caps.add('meta:timestamp:exif');
-        if (exifFacts.some(f => f.kind === 'meta.text')) caps.add('meta:text:exif');
-        facts.push(...exifFacts);
+        const r = exifFacts(bytes.subarray(d + 6, d + segLen), 'jpeg.exif', o);
+        if (r.facts.length) caps.add('meta:exif:jpeg');
+        for (const c of r.caps) caps.add(c);
+        facts.push(...r.facts);
+      } else if (marker === 0xe1 && latin1(bytes, d, d + 29) === 'http://ns.adobe.com/xap/1.0/\0') {
+        caps.add('meta:xmp:jpeg');
+        const xf = xmpFacts(bytes.subarray(d + 29, d + segLen), 'jpeg.xmp', o);
+        for (const f of xf) caps.add(f.cap);
+        facts.push(...xf);
+      } else if (marker === 0xe2 && latin1(bytes, d, d + 12) === 'ICC_PROFILE\0') {
+        // icc profiles can span segments: byte 12 = seq, 13 = total
+        iccParts.push({ seq: bytes[d + 12], total: bytes[d + 13], data: bytes.subarray(d + 14, d + segLen), offset: o });
+      } else if (marker === 0xeb && latin1(bytes, d, d + 2) === 'JP' &&
+                 /jumb|c2pa/.test(latin1(bytes, d, Math.min(d + segLen, d + 64)))) {
+        caps.add('provenance:c2pa:jpeg');
+        facts.push(fact('meta.text', { key: 'c2pa_jumbf_box', value: `${segLen} bytes` }, 'jpeg.c2pa', 'provenance:c2pa:jpeg', o));
       } else if (marker === 0xe0 && latin1(bytes, d, d + 5) === 'JFIF\0') {
         caps.add('meta:text:jfif');
         if (segLen >= 12 && bytes[d + 12] > 0 && bytes[d + 13] > 0) caps.add('meta:embedded-thumbnail:jfif');
@@ -252,7 +258,79 @@ export const jpeg = {
       }
       o += 2 + len;
     }
+    if (iccParts.length) {
+      caps.add('meta:icc:jpeg');
+      const profile = Buffer.concat(iccParts.sort((a, b) => a.seq - b.seq).map(p => Buffer.from(p.data)));
+      const icc = iccFacts(profile, 'jpeg.icc', iccParts[0].offset);
+      if (icc.length) facts.push(...icc);
+      else facts.push(fact('meta.icc', { size: profile.length, segments: iccParts.length }, 'jpeg.icc', 'meta:icc:jpeg', iccParts[0].offset));
+    }
     return { caps: [...caps], facts, logicalEnd, truncated };
+  },
+};
+
+// ---------- webp ----------
+
+export const webp = {
+  id: 'webp', formats: ['webp'],
+  extract(bytes) {
+    const caps = new Set(['structure:chunks:webp']);
+    const facts = [];
+    let o = 12, logicalEnd = null, truncated = false;
+    const riffEnd = 8 + u32le(bytes, 4);
+    if (riffEnd <= bytes.length) logicalEnd = riffEnd;
+    while (o + 8 <= bytes.length) {
+      const type = latin1(bytes, o, o + 4), len = u32le(bytes, o + 4);
+      facts.push(fact('structure.chunk', { type, length: len }, 'webp.chunk', 'structure:chunks:webp', o));
+      if (o + 8 + len > bytes.length) { truncated = true; break; }
+      const d = o + 8;
+      if (type === 'VP8X' && len >= 10) {
+        caps.add('image:dimensions:webp');
+        const flags = bytes[d];
+        facts.push(fact('image.dimensions', {
+          width: 1 + (bytes[d + 4] + bytes[d + 5] * 256 + bytes[d + 6] * 65536),
+          height: 1 + (bytes[d + 7] + bytes[d + 8] * 256 + bytes[d + 9] * 65536),
+          alpha: !!(flags & 0x10), animation: !!(flags & 0x02),
+        }, 'webp.vp8x', 'image:dimensions:webp', o));
+      } else if (type === 'EXIF') {
+        const r = exifFacts(bytes.subarray(d, d + len), 'webp.exif', o);
+        if (r.facts.length) caps.add('meta:exif:webp');
+        for (const c of r.caps) caps.add(c);
+        facts.push(...r.facts);
+      } else if (type === 'XMP ') {
+        caps.add('meta:xmp:webp');
+        const xf = xmpFacts(bytes.subarray(d, d + len), 'webp.xmp', o);
+        for (const f of xf) caps.add(f.cap);
+        facts.push(...xf);
+      } else if (type === 'ICCP') {
+        caps.add('meta:icc:webp');
+        const icc = iccFacts(bytes.subarray(d, d + len), 'webp.icc', o);
+        if (icc.length) facts.push(...icc);
+        else facts.push(fact('meta.icc', { size: len }, 'webp.icc', 'meta:icc:webp', o));
+      }
+      o += 8 + len + (len % 2);
+    }
+    return { caps: [...caps], facts, logicalEnd, truncated };
+  },
+};
+
+// ---------- tiff ----------
+
+export const tiff = {
+  id: 'tiff', formats: ['tiff'],
+  extract(bytes) {
+    const caps = new Set();
+    const r = exifFacts(bytes, 'tiff.exif', 0);
+    if (r.facts.length) caps.add('meta:exif:tiff');
+    for (const c of r.caps) caps.add(c);
+    const facts = [...r.facts];
+    const w = facts.find(f => f.value?.key === 'image_width')?.value.value;
+    const h = facts.find(f => f.value?.key === 'image_length')?.value.value;
+    if (w && h) {
+      caps.add('image:dimensions:tiff');
+      facts.push(fact('image.dimensions', { width: w, height: h }, 'tiff.ifd0', 'image:dimensions:tiff', 0));
+    }
+    return { caps: [...caps], facts };
   },
 };
 
@@ -437,4 +515,4 @@ export const zip = {
   },
 };
 
-export const PLUGINS = [png, jpeg, wav, mp3, pdf, zip];
+export const PLUGINS = [png, jpeg, webp, tiff, wav, mp3, pdf, zip];

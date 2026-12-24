@@ -11,7 +11,7 @@
   "name": "diglet",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test",
+    "test": "node --test test/diglet.test.js test/img-5029.test.js test/exif.test.js",
     "og": "node tools/make-og.mjs"
   },
   "type": "module",

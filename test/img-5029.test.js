@@ -37,8 +37,14 @@ test('img-5029 copy B: exact chunk inventory, no trailing/mismatch', { skip }, (
   assert.ok(!ids.includes('truncated'));
 });
 
-test('img-5029: meta:icc cap from iCCP (profile name, Display P3)', { todo: 'iCCP not parsed yet' }, () => {
-  assert.ok(report.caps.includes('meta:icc:png-iccp'));
+test('img-5029: meta:icc cap from iCCP (profile name, Display P3)', { skip }, () => {
+  assert.ok(report.caps.includes('meta:icc:png'));
+  const icc = report.facts.find(f => f.kind === 'meta.icc');
+  assert.equal(icc.value.profile_name, '_');
+  assert.match(icc.value.description, /Display P3/);
+  assert.equal(icc.value.size, 520);
+  // icc is the only metadata: no exif/xmp/c2pa caps advertised
+  assert.ok(!report.caps.some(c => c.startsWith('meta:exif') || c.startsWith('meta:xmp') || c.startsWith('provenance:')));
 });
 
 test('img-5029: per-cap absence findings (exif/xmp/c2pa), not silence', { todo: 'only generic metadata-absent today' }, () => {

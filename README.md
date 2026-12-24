@@ -24,7 +24,11 @@ only; parsing is done in code.
 ## api
 
 stateless: bytes in, report out, bytes discarded. nothing is
-stored, no temp files, no content in logs.
+stored, no temp files, no content in logs. the drop-zone page
+captures the file client-side only (object url preview), and
+can download a self-contained report page with the file
+embedded as a data url — generated in the browser, stored
+nowhere by diglet.
 
 - `POST /api/dig` — raw file bytes as the body, filename in
   the `x-filename` header (or `?filename=`). returns the
@@ -42,8 +46,7 @@ cap. hostile files are the input class.
   a hint; extension-vs-magic mismatch is a finding.
 - **filetype plugins** extract normalized facts and
   advertise capabilities from observation — what this file
-  actually has, not what the format could carry. v1: png,
-  jpeg (exif), wav, mp3 (id3), pdf, zip, plus a generic
+  actually has, not what the format could carry. v1: png, jpeg, webp, tiff, wav, mp3 (id3), pdf, zip, plus a generic
   extractor that runs on everything (hashes, entropy,
   strings, embedded-signature carving).
 - **caps** are structured `domain:kind:source`, e.g.
@@ -63,6 +66,8 @@ cap. hostile files are the input class.
 - `src/dig.js` — core: bytes in, report out
 - `src/identify.js` — magic sniffing, extension hints
 - `src/plugins.js` — filetype extractors + generic
+- `src/exif.js` — exif/tiff parser (ifd0/exif/gps/interop/ifd1),
+  icc profile + xmp extraction, shared by jpeg/png/webp/tiff
 - `src/patterns.js` — pattern layer over facts
 - `src/run.js` / `src/worker.js` — sandboxed parse
 - `src/server.js` — stateless http api + drop zone

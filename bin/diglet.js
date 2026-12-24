@@ -23,6 +23,9 @@ function summarize(r) {
     if (f.kind === 'hash') lines.push(`  ${f.source}: ${f.value}`);
     else if (f.kind === 'meta.timestamp') lines.push(`  time ${f.source}: ${f.value}`);
     else if (f.kind === 'meta.text') lines.push(`  ${f.source}: ${f.value.key} = ${f.value.value}`);
+    else if (f.kind === 'meta.number' && f.value?.key) lines.push(`  ${f.source}: ${f.value.key} = ${JSON.stringify(f.value.value)}`);
+    else if (f.kind === 'meta.gps') lines.push(`  gps: ${f.value.latitude}, ${f.value.longitude}${f.value.altitude_m !== undefined ? ` alt ${f.value.altitude_m}m` : ''}`);
+    else if (f.kind === 'meta.icc') lines.push(`  icc: ${f.value.description ?? f.value.profile_name ?? ''} (${f.value.color_space ?? ''} ${f.value.class ?? ''}, ${f.value.size} bytes)`);
     else if (f.kind === 'image.dimensions') lines.push(`  dimensions: ${f.value.width}x${f.value.height}`);
     else if (f.kind === 'audio.format') lines.push(`  audio: ${f.value.channels}ch ${f.value.sample_rate}hz ${f.value.bits_per_sample}bit`);
     else if (f.kind === 'structure.entry') lines.push(`  entry: ${f.value.name} (${f.value.size} bytes, modified ${f.value.modified})`);

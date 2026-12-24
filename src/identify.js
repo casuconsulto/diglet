@@ -8,6 +8,8 @@ export const FORMATS = {
   pdf:  { mime: 'application/pdf',  exts: ['pdf'] },
   zip:  { mime: 'application/zip',  exts: ['zip', 'jar', 'docx', 'xlsx', 'pptx', 'odt', 'epub', 'apk'] },
   gif:  { mime: 'image/gif',        exts: ['gif'] },
+  webp: { mime: 'image/webp',       exts: ['webp'] },
+  tiff: { mime: 'image/tiff',       exts: ['tif', 'tiff'] },
   elf:  { mime: 'application/x-elf', exts: ['elf', 'so', 'o'] },
   pe:   { mime: 'application/vnd.microsoft.portable-executable', exts: ['exe', 'dll'] },
   gzip: { mime: 'application/gzip', exts: ['gz', 'tgz'] },
@@ -33,6 +35,8 @@ export const SIGNATURES = [
 export function sniff(bytes) {
   for (const { format, sig } of SIGNATURES) if (starts(bytes, sig)) return format;
   if (ascii(bytes, 'RIFF') && ascii(bytes, 'WAVE', 8)) return 'wav';
+  if (ascii(bytes, 'RIFF') && ascii(bytes, 'WEBP', 8)) return 'webp';
+  if (starts(bytes, [0x49, 0x49, 0x2a, 0x00]) || starts(bytes, [0x4d, 0x4d, 0x00, 0x2a])) return 'tiff';
   // mp3 frame sync without id3: 11 sync bits, plausible layer/bitrate fields
   if (bytes.length > 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 &&
       (bytes[1] & 0x18) !== 0x08 && (bytes[1] & 0x06) !== 0) return 'mp3';
