@@ -27,36 +27,46 @@ function entropy(bytes) {
   return Math.round(h * 1000) / 1000;
 }
 
-const STRING_CAPS = { total: 200, len: 300 };
+// strings are a first-class output, not just a count: the report
+// carries the actual strings (offset + encoding), capped for payload
+// sanity, with the true total always counted. the web browser
+// re-extracts the full list client-side from the captured file.
+export const STRING_CAPS = { stored: 2000, len: 200, interesting: 200, minLength: 4 };
 
-function extractStrings(bytes) {
-  const out = [];
+export function extractStrings(bytes) {
+  const items = [];
+  let total = 0;
+  const push = (text, offset, encoding) => {
+    total++;
+    if (items.length < STRING_CAPS.stored) {
+      items.push({ text: text.slice(0, STRING_CAPS.len), offset, encoding });
+    }
+  };
   let run = [], start = 0;
   const flush = () => {
-    if (run.length >= 5) out.push({ text: String.fromCharCode(...run).slice(0, STRING_CAPS.len), offset: start, encoding: 'ascii' });
+    if (run.length >= STRING_CAPS.minLength) push(String.fromCharCode(...run), start, 'ascii');
     run = [];
   };
   for (let i = 0; i < bytes.length; i++) {
     const v = bytes[i];
     if (v >= 0x20 && v < 0x7f) { if (!run.length) start = i; run.push(v); }
     else flush();
-    if (out.length >= STRING_CAPS.total * 4) break;
   }
   flush();
-  // utf-16le runs
   let run16 = [], start16 = 0;
   const flush16 = () => {
-    if (run16.length >= 5) out.push({ text: String.fromCharCode(...run16).slice(0, STRING_CAPS.len), offset: start16, encoding: 'utf16le' });
+    if (run16.length >= STRING_CAPS.minLength) push(String.fromCharCode(...run16), start16, 'utf16le');
     run16 = [];
   };
-  for (let i = 0; i + 1 < bytes.length; i += 2) {
+  for (let align = 0; align < 2; align++) for (let i = align; i + 1 < bytes.length; i += 2) {
     if (bytes[i] >= 0x20 && bytes[i] < 0x7f && bytes[i + 1] === 0) {
       if (!run16.length) start16 = i;
       run16.push(bytes[i]);
     } else flush16();
   }
   flush16();
-  return out;
+  items.sort((a, b) => a.offset - b.offset);
+  return { total, stored: items.length, truncated: total > items.length, items };
 }
 
 const INTERESTING = [
@@ -89,15 +99,15 @@ export const generic = {
       for (const s of spikes) facts.push(fact('bytes.entropy', s.entropy, 'generic.entropy-window', 'bytes:entropy-spikes:generic', s.offset));
     }
     const strings = extractStrings(bytes);
-    if (strings.length) {
+    if (strings.total) {
       caps.add('bytes:strings:generic');
-      facts.push(fact('meta.number', strings.length, 'generic.string-count', 'bytes:strings:generic'));
+      facts.push(fact('meta.number', strings.total, 'generic.string-count', 'bytes:strings:generic'));
       const seen = new Set();
-      for (const s of strings) {
+      for (const s of strings.items) {
         for (const [kind, re] of INTERESTING) {
           for (const m of s.text.matchAll(re)) {
             const key = kind + m[0];
-            if (seen.has(key) || seen.size >= STRING_CAPS.total) continue;
+            if (seen.has(key) || seen.size >= STRING_CAPS.interesting) continue;
             seen.add(key);
             caps.add('bytes:interesting-strings:generic');
             facts.push(fact(kind, m[0].slice(0, STRING_CAPS.len), `generic.strings.${s.encoding}`, 'bytes:interesting-strings:generic', s.offset));
@@ -119,7 +129,7 @@ export const generic = {
       caps.add('bytes:embedded-signatures:generic');
       for (const e of embedded) facts.push(fact('bytes.embedded', e.format, 'generic.carve', 'bytes:embedded-signatures:generic', e.offset));
     }
-    return { caps: [...caps], facts };
+    return { caps: [...caps], facts, strings };
   },
 };
 

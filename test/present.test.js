@@ -68,3 +68,11 @@ test('validatePresenter rejects programmatic custom presenters', async () => {
     assert.deepEqual(JSON.parse(JSON.stringify(p.rows)), p.rows);
   }
 });
+
+test('report.strings carries the actual strings with offsets', () => {
+  const r = dig(Buffer.from('xx\x00hello diglet\x00\x00\x00h\x00e\x00l\x00l\x00o\x00 \x00w\x00o\x00r\x00l\x00d\x00'), { filename: 'x.bin' });
+  assert.ok(r.strings.total >= 2);
+  assert.ok(r.strings.items.some(s => s.text === 'hello diglet' && s.encoding === 'ascii' && s.offset === 3));
+  assert.ok(r.strings.items.some(s => s.text === 'hello world' && s.encoding === 'utf16le'));
+  assert.equal(r.strings.truncated, false);
+});

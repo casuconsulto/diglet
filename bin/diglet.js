@@ -6,9 +6,10 @@ import { runDig } from '../src/run.js';
 
 const args = process.argv.slice(2);
 const json = args.includes('--json');
-const files = args.filter(a => a !== '--json');
+const showStrings = args.includes('--strings');
+const files = args.filter(a => a !== '--json' && a !== '--strings');
 if (!files.length || args.includes('--help')) {
-  console.log('usage: diglet [--json] <file...>   (- reads stdin)');
+  console.log('usage: diglet [--json] [--strings] <file...>   (- reads stdin)');
   process.exit(files.length ? 0 : 2);
 }
 
@@ -35,7 +36,14 @@ for (const file of files) {
       ? await new Promise((res, rej) => { const c = []; process.stdin.on('data', d => c.push(d)); process.stdin.on('end', () => res(Buffer.concat(c))); process.stdin.on('error', rej); })
       : await readFile(file);
     const report = await runDig(bytes, { filename: file === '-' ? null : basename(file) });
-    console.log(json ? JSON.stringify(report, null, 2) : summarize(report));
+    if (json) console.log(JSON.stringify(report, null, 2));
+    else {
+      console.log(summarize(report));
+      if (showStrings) {
+        console.log(`  strings (${report.strings.stored} of ${report.strings.total}${report.strings.truncated ? ', truncated in report' : ''}):`);
+        for (const s of report.strings.items) console.log(`    ${s.offset}\t${s.encoding}\t${s.text}`);
+      }
+    }
   } catch (err) {
     failed = true;
     console.error(`diglet: ${file}: ${err.message}`);

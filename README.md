@@ -66,6 +66,13 @@ cap. hostile files are the input class.
   `render()` escape hatch in-process for what templates can't
   say (map links, conditional rows); code is never accepted
   over the wire.
+- **strings** are a first-class output: `report.strings`
+  carries the actual strings (offset + encoding, ascii and
+  utf-16le at both alignments), capped at 2000 stored with the
+  true total always counted. the web strings pane re-extracts
+  the full list client-side from the captured file and
+  searches/filters it in the tab; `diglet --strings` prints
+  them from the cli.
 - **patterns** run over facts + identity: mismatch,
   timestamp disagreement, embedded files, trailing data,
   interesting strings, entropy spikes, metadata absence,

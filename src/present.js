@@ -238,7 +238,7 @@ export const PRESENTERS = [
           f.value > 7.9 ? 'near-maximal: compressed/encrypted/packed' : undefined);
         if (f.kind === 'bytes.embedded') return row('embedded signature', f.value, `offset ${f.offset}`);
         if (f.source === 'generic.string-count') return row('strings found', f.value,
-          f.value >= 800 ? 'count capped' : undefined);
+          'browse them in the strings pane');
         return row(humanize(f.source.replace(/^[^.]+\./, '')), f.value);
       });
       if (spikes.length) {

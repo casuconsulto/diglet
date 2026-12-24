@@ -36,6 +36,15 @@
   #pane-facts td { padding: 3px 8px 3px 0; vertical-align: top; overflow-wrap: anywhere; }
   #pane-facts td:first-child { opacity: .65; white-space: nowrap; }
   #pane-facts .detail { opacity: .55; font-size: 13px; }
+  .strings-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .strings-controls input[type="search"] { flex: 1; min-width: 160px; font: inherit; padding: 8px; }
+  .strings-controls select, .strings-controls input[type="number"] { font: inherit; padding: 8px; }
+  .strings-controls input[type="number"] { width: 64px; }
+  #strings-list { font-family: ui-monospace, monospace; font-size: 13px; }
+  #strings-list .srow { display: flex; gap: 10px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+  #strings-list .off { opacity: .55; min-width: 76px; text-align: right; }
+  #strings-list .enc { opacity: .55; min-width: 52px; }
+  #strings-list .txt { overflow-wrap: anywhere; }
   #preview img, #preview video { max-width: 100%; max-height: 60vh; display: block; }
   #preview iframe { width: 100%; height: 60vh; border: 1px solid var(--line); }
   #preview audio { width: 100%; }
@@ -63,12 +72,26 @@
       <button role="tab" data-pane="patterns" aria-selected="true">patterns</button>
       <button role="tab" data-pane="facts" aria-selected="false">facts</button>
       <button role="tab" data-pane="caps" aria-selected="false">caps</button>
+      <button role="tab" data-pane="strings" aria-selected="false">strings</button>
       <button role="tab" data-pane="json" aria-selected="false">json</button>
     </div>
     <section id="pane-file" hidden><div id="file-note"></div></section>
     <section id="pane-patterns"></section>
     <section id="pane-facts" hidden></section>
     <section id="pane-caps" hidden></section>
+    <section id="pane-strings" hidden>
+      <div class="strings-controls">
+        <input id="strings-q" type="search" placeholder="search strings" aria-label="search strings">
+        <select id="strings-enc" aria-label="encoding">
+          <option value="">all encodings</option>
+          <option value="ascii">ascii</option>
+          <option value="utf16le">utf-16le</option>
+        </select>
+        <label>min length <input id="strings-min" type="number" value="4" min="4" max="64"></label>
+      </div>
+      <p id="strings-count"></p>
+      <div id="strings-list"></div>
+    </section>
     <section id="pane-json" hidden><pre id="raw"></pre></section>
   </div>
 </main>
@@ -140,16 +163,67 @@ ${embed}
 ${report.patterns.length ? '<ul>' + report.patterns.map(p => `<li><strong>${esc(p.id)}</strong> (${esc(p.severity)}): ${esc(p.summary)}</li>`).join('') + '</ul>' : '<p>nothing surfaced.</p>'}
 <h2>caps</h2><p>${report.caps.map(esc).join(' ')}</p>
 ${(report.presentation ?? []).map(sec => `<h2>${esc(sec.title)}</h2><table>` + sec.rows.map(row => `<tr><td>${esc(row.label)}</td><td>${esc(row.value)}${row.detail ? ' (' + esc(row.detail) + ')' : ''}</td></tr>`).join('') + '</table>').join('')}
+<h2>strings</h2><p>${report.strings.total} total${report.strings.truncated ? `, first ${report.strings.stored} in this report` : ''}</p><pre>${esc(report.strings.items.slice(0, 1000).map(s => s.offset + '\t' + s.encoding + '\t' + s.text).join('\n'))}</pre>
 <h2>json</h2><pre>${esc(JSON.stringify(report, null, 2))}</pre>
 </body></html>`;
   download(file.name + '.diglet.html', new Blob([html], { type: 'text/html' }));
 });
+// strings browser: the full list is extracted here in the tab from
+// the captured file (the server report carries a capped copy), so
+// browsing/searching never depends on what fit in the report.
+let allStrings = [];
+function extractStringsClient(buf) {
+  const bytes = new Uint8Array(buf);
+  const out = [];
+  let run = [], start = 0;
+  const flush = () => {
+    if (run.length >= 4) out.push({ text: String.fromCharCode(...run).slice(0, 300), offset: start, encoding: 'ascii' });
+    run = [];
+  };
+  for (let i = 0; i < bytes.length; i++) {
+    const v = bytes[i];
+    if (v >= 0x20 && v < 0x7f) { if (!run.length) start = i; run.push(v); } else flush();
+  }
+  flush();
+  let run16 = [], start16 = 0;
+  const flush16 = () => {
+    if (run16.length >= 4) out.push({ text: String.fromCharCode(...run16).slice(0, 300), offset: start16, encoding: 'utf16le' });
+    run16 = [];
+  };
+  for (let align = 0; align < 2; align++) for (let i = align; i + 1 < bytes.length; i += 2) {
+    if (bytes[i] >= 0x20 && bytes[i] < 0x7f && bytes[i + 1] === 0) {
+      if (!run16.length) start16 = i;
+      run16.push(bytes[i]);
+    } else flush16();
+  }
+  flush16();
+  return out.sort((a, b) => a.offset - b.offset);
+}
+function renderStrings() {
+  const q = document.getElementById('strings-q').value.toLowerCase();
+  const enc = document.getElementById('strings-enc').value;
+  const min = Number(document.getElementById('strings-min').value) || 4;
+  const filtered = allStrings.filter(s =>
+    s.text.length >= min && (!enc || s.encoding === enc) &&
+    (!q || s.text.toLowerCase().includes(q)));
+  const shown = filtered.slice(0, 500);
+  document.getElementById('strings-count').textContent =
+    `${filtered.length} of ${allStrings.length} strings` +
+    (filtered.length > shown.length ? ` — showing first ${shown.length}, narrow the search` : '');
+  document.getElementById('strings-list').innerHTML = shown.map(s =>
+    `<div class="srow"><span class="off">${s.offset}</span><span class="enc">${esc(s.encoding)}</span><span class="txt">${esc(s.text)}</span></div>`).join('');
+}
+for (const id of ['strings-q', 'strings-enc', 'strings-min']) {
+  document.getElementById(id).addEventListener('input', renderStrings);
+}
 async function dig(file) {
   const label = document.getElementById('drop-label');
   label.textContent = 'digging…';
   if (captured?.url) URL.revokeObjectURL(captured.url);
   captured = { file, url: URL.createObjectURL(file), report: null };
   showPreview(file, captured.url);
+  allStrings = [];
+  file.arrayBuffer().then(buf => { allStrings = extractStringsClient(buf); renderStrings(); });
   try {
     const res = await fetch('/api/dig', { method: 'POST', headers: { 'x-filename': encodeURIComponent(file.name) }, body: file });
     const r = await res.json();
