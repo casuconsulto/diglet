@@ -1,1 +1,19 @@
-{"bin":{"diglet":"bin/diglet.js"},"description":"an applet that digs: file identification, metadata extraction, pattern findings","engines":{"node":">=20"},"license":"MIT","main":"src/dig.js","name":"diglet","scripts":{"start":"node src/server.js","test":"node --test test/diglet.test.js"},"type":"module","version":"0.1.0"}
+{
+  "bin": {
+    "diglet": "bin/diglet.js"
+  },
+  "description": "an applet that digs: file identification, metadata extraction, pattern findings",
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "WTFPL",
+  "main": "src/dig.js",
+  "name": "diglet",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "og": "node tools/make-og.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
