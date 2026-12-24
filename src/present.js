@@ -176,6 +176,8 @@ export const PRESENTERS = [
       if (f.kind === 'bytes.entropy') return row('entropy',
         `${f.value} bits/byte`, f.value > 7.9 ? 'near-maximal: compressed/encrypted/packed' : undefined);
       if (f.kind === 'bytes.embedded') return row('embedded signature', f.value, `offset ${f.offset}`);
+      if (f.source === 'generic.string-count') return row('strings found', f.value,
+        f.value >= 800 ? 'count capped' : undefined);
       return row(humanize(f.source.replace(/^[^.]+\./, '')), f.value);
       });
       if (spikes.length) {
