@@ -19,16 +19,9 @@ function summarize(r) {
     (r.identity.extension ? `, extension .${r.identity.extension}` +
       (r.identity.extension_match === false ? ' MISMATCH' : '') : ''));
   lines.push(`  caps: ${r.caps.join(' ')}`);
-  for (const f of r.facts) {
-    if (f.kind === 'hash') lines.push(`  ${f.source}: ${f.value}`);
-    else if (f.kind === 'meta.timestamp') lines.push(`  time ${f.source}: ${f.value}`);
-    else if (f.kind === 'meta.text') lines.push(`  ${f.source}: ${f.value.key} = ${f.value.value}`);
-    else if (f.kind === 'meta.number' && f.value?.key) lines.push(`  ${f.source}: ${f.value.key} = ${JSON.stringify(f.value.value)}`);
-    else if (f.kind === 'meta.gps') lines.push(`  gps: ${f.value.latitude}, ${f.value.longitude}${f.value.altitude_m !== undefined ? ` alt ${f.value.altitude_m}m` : ''}`);
-    else if (f.kind === 'meta.icc') lines.push(`  icc: ${f.value.description ?? f.value.profile_name ?? ''} (${f.value.color_space ?? ''} ${f.value.class ?? ''}, ${f.value.size} bytes)`);
-    else if (f.kind === 'image.dimensions') lines.push(`  dimensions: ${f.value.width}x${f.value.height}`);
-    else if (f.kind === 'audio.format') lines.push(`  audio: ${f.value.channels}ch ${f.value.sample_rate}hz ${f.value.bits_per_sample}bit`);
-    else if (f.kind === 'structure.entry') lines.push(`  entry: ${f.value.name} (${f.value.size} bytes, modified ${f.value.modified})`);
+  for (const sec of r.presentation ?? []) {
+    lines.push(`  ${sec.title}:`);
+    for (const row of sec.rows) lines.push(`    ${row.label}: ${row.value}${row.detail ? ` (${row.detail})` : ''}`);
   }
   for (const p of r.patterns) lines.push(`  [${p.severity}] ${p.id}: ${p.summary}`);
   for (const e of r.errors) lines.push(`  plugin error (${e.plugin}): ${e.error}`);

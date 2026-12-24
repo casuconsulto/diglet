@@ -143,8 +143,12 @@ export function parseTiff(tiff) {
         value = Buffer.from(tiff.subarray(vo, vo + Math.min(size, 1024))).toString('utf16le').replace(/\0+$/, '').trim();
         if (!value) continue;
       }
-      if (name === 'user_comment' && typeof value === 'string') {
-        value = value.replace(/^(ASCII|UNICODE|JIS)\0+/, '').trim();
+      if (name === 'user_comment') {
+        if (Array.isArray(value)) value = String.fromCharCode(...value);
+        if (value?.bytes) value = Buffer.from(tiff.subarray(vo, vo + Math.min(size, 1024))).toString('latin1');
+        if (typeof value === 'string') {
+          value = value.replace(/^(ASCII|UNICODE|JIS)\0+/, '').replace(/\0+$/, '').trim();
+        }
         if (!value) continue;
       }
       out.push({ section, tag, name, value });

@@ -31,6 +31,11 @@
   .cap { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; margin: 2px; font-size: 13px; }
   .sev-high::before { content: "▲ "; } .sev-medium::before { content: "● "; } .sev-low::before { content: "○ "; }
   li { margin: 6px 0; }
+  #pane-facts h3 { margin: 18px 0 4px; font-size: 15px; text-transform: lowercase; }
+  #pane-facts table { border-collapse: collapse; width: 100%; }
+  #pane-facts td { padding: 3px 8px 3px 0; vertical-align: top; overflow-wrap: anywhere; }
+  #pane-facts td:first-child { opacity: .65; white-space: nowrap; }
+  #pane-facts .detail { opacity: .55; font-size: 13px; }
   #preview img, #preview video { max-width: 100%; max-height: 60vh; display: block; }
   #preview iframe { width: 100%; height: 60vh; border: 1px solid var(--line); }
   #preview audio { width: 100%; }
@@ -134,7 +139,7 @@ ${embed}
 <h2>patterns</h2>
 ${report.patterns.length ? '<ul>' + report.patterns.map(p => `<li><strong>${esc(p.id)}</strong> (${esc(p.severity)}): ${esc(p.summary)}</li>`).join('') + '</ul>' : '<p>nothing surfaced.</p>'}
 <h2>caps</h2><p>${report.caps.map(esc).join(' ')}</p>
-<h2>facts</h2><ul>${report.facts.map(f => `<li><code>${esc(f.kind)}</code> ${esc(f.source)}: ${esc(typeof f.value === 'object' ? JSON.stringify(f.value) : f.value)}</li>`).join('')}</ul>
+${(report.presentation ?? []).map(sec => `<h2>${esc(sec.title)}</h2><table>` + sec.rows.map(row => `<tr><td>${esc(row.label)}</td><td>${esc(row.value)}${row.detail ? ' (' + esc(row.detail) + ')' : ''}</td></tr>`).join('') + '</table>').join('')}
 <h2>json</h2><pre>${esc(JSON.stringify(report, null, 2))}</pre>
 </body></html>`;
   download(file.name + '.diglet.html', new Blob([html], { type: 'text/html' }));
@@ -157,8 +162,10 @@ async function dig(file) {
     document.getElementById('pane-patterns').innerHTML = r.patterns.length
       ? '<ul>' + r.patterns.map(p => `<li class="sev-${p.severity}"><strong>${esc(p.id)}</strong> (${p.severity}): ${esc(p.summary)}</li>`).join('') + '</ul>'
       : '<p>nothing surfaced.</p>';
-    document.getElementById('pane-facts').innerHTML = '<ul>' + r.facts.map(f =>
-      `<li><code>${esc(f.kind)}</code> ${esc(f.source)}: ${esc(typeof f.value === 'object' ? JSON.stringify(f.value) : f.value)}</li>`).join('') + '</ul>';
+    document.getElementById('pane-facts').innerHTML = (r.presentation ?? []).map(sec =>
+      `<h3>${esc(sec.title)}</h3><table>` + sec.rows.map(row =>
+        `<tr><td>${esc(row.label)}</td><td>${esc(row.value)}${row.detail ? ` <span class="detail">${esc(row.detail)}</span>` : ''}</td></tr>`).join('') + '</table>'
+    ).join('') || '<p>no facts.</p>';
     document.getElementById('pane-caps').innerHTML = r.caps.map(c => `<span class="cap">${esc(c)}</span>`).join('');
     document.getElementById('raw').textContent = JSON.stringify(r, null, 2);
   } catch (err) {

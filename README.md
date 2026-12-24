@@ -69,6 +69,9 @@ cap. hostile files are the input class.
 - `src/exif.js` — exif/tiff parser (ifd0/exif/gps/interop/ifd1),
   icc profile + xmp extraction, shared by jpeg/png/webp/tiff
 - `src/patterns.js` — pattern layer over facts
+- `src/present.js` — presentation layer: cap presenters claim
+  facts and render human sections (report.presentation); the
+  web facts pane, cli summary, and embedded report all read it
 - `src/run.js` / `src/worker.js` — sandboxed parse
 - `src/server.js` — stateless http api + drop zone
 - `bin/diglet.js` — cli

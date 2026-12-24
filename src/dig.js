@@ -3,6 +3,7 @@
 import { identify } from './identify.js';
 import { PLUGINS, generic } from './plugins.js';
 import { runPatterns } from './patterns.js';
+import { present } from './present.js';
 
 export const MAX_BYTES = 64 * 1024 * 1024;
 
@@ -31,7 +32,7 @@ export function dig(bytes, { filename = null } = {}) {
   run(generic);
 
   const capList = [...caps].sort();
-  return {
+  const report = {
     tool: 'diglet',
     version: 1,
     filename,
@@ -42,4 +43,6 @@ export function dig(bytes, { filename = null } = {}) {
     patterns: runPatterns({ identity, size: bytes.length, caps: capList, facts, logicalEnd, truncated }),
     errors,
   };
+  report.presentation = present(report);
+  return report;
 }
