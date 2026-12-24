@@ -58,13 +58,12 @@ export function extractStrings(bytes) {
     if (run16.length >= STRING_CAPS.minLength) push(String.fromCharCode(...run16), start16, 'utf16le');
     run16 = [];
   };
-  for (let align = 0; align < 2; align++) for (let i = align; i + 1 < bytes.length; i += 2) {
+  for (let align = 0; align < 2; align++) { for (let i = align; i + 1 < bytes.length; i += 2) {
     if (bytes[i] >= 0x20 && bytes[i] < 0x7f && bytes[i + 1] === 0) {
       if (!run16.length) start16 = i;
       run16.push(bytes[i]);
     } else flush16();
-  }
-  flush16();
+  } flush16(); }
   items.sort((a, b) => a.offset - b.offset);
   return { total, stored: items.length, truncated: total > items.length, items };
 }
