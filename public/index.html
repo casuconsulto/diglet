@@ -32,9 +32,9 @@
   .sev-high::before { content: "▲ "; } .sev-medium::before { content: "● "; } .sev-low::before { content: "○ "; }
   li { margin: 6px 0; }
   #pane-facts h3 { margin: 18px 0 4px; font-size: 15px; text-transform: lowercase; }
-  #pane-facts table { border-collapse: collapse; width: 100%; }
+  #pane-facts table { border-collapse: collapse; width: 100%; table-layout: fixed; }
   #pane-facts td { padding: 3px 8px 3px 0; vertical-align: top; overflow-wrap: anywhere; }
-  #pane-facts td:first-child { opacity: .65; white-space: nowrap; }
+  #pane-facts td:first-child { opacity: .65; width: 38%; }
   #pane-facts .detail { opacity: .55; font-size: 13px; }
   .strings-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .strings-controls input[type="search"] { flex: 1; min-width: 160px; font: inherit; padding: 8px; }
