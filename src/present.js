@@ -87,6 +87,17 @@ export const interpolate = (template, fact) =>
     const v = getPath(fact, path);
     return v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
   });
+// null when any placeholder is missing, so detail lines vanish
+// instead of reading "modified " or "modified null"
+const interpolateStrict = (template, fact) => {
+  let missing = false;
+  const out = String(template).replace(/\{([\w.]+)\}/g, (_, path) => {
+    const v = getPath(fact, path);
+    if (v === undefined || v === null) { missing = true; return ''; }
+    return typeof v === 'object' ? JSON.stringify(v) : String(v);
+  });
+  return missing ? undefined : out;
+};
 
 const row = (label, value, detail) =>
   ({ label: String(label), value: String(value), ...(detail ? { detail: String(detail) } : {}) });
@@ -109,7 +120,7 @@ const ROW_MODES = {
       return label;
     })(),
     interpolate(spec.value ?? '{value}', f),
-    spec.detail ? interpolate(spec.detail, f) : undefined)),
+    spec.detail ? interpolateStrict(spec.detail, f) : undefined)),
 
   // group facts, count + byte total per group
   aggregate: (spec, facts) => {
@@ -132,7 +143,7 @@ const ROW_MODES = {
     .filter(field => !field.when || getPath(f, field.when) !== undefined)
     .map(field => row(field.label,
       interpolate(field.value, f),
-      field.detail ? interpolate(field.detail, f) : undefined))),
+      field.detail ? interpolateStrict(field.detail, f) : undefined))),
 };
 
 const JPEG_MARKERS = {
@@ -209,7 +220,7 @@ export const PRESENTERS = [
   {
     id: 'entries', title: 'entries',
     claims: { kinds: ['structure.entry'] },
-    rows: { mode: 'each', label: '{value.name}', value: '{value.size} bytes', detail: 'modified {value.modified}' },
+    rows: { mode: 'each', label: '{value.name}', value: '{value.size} bytes', detail: 'modified {value.modified} · {value.method}' },
   },
   {
     id: 'structure', title: 'structure',

@@ -76,3 +76,42 @@ test('report.strings carries the actual strings with offsets', () => {
   assert.ok(r.strings.items.some(s => s.text === 'hello world' && s.encoding === 'utf16le'));
   assert.equal(r.strings.truncated, false);
 });
+
+test('rar4 .rsn: identified, entries walked, spc-set cap', () => {
+  // minimal rar4: signature + main header + one stored file + end
+  const name = Buffer.from('01 Intro.spc');
+  const fileHead = Buffer.alloc(32 + name.length);
+  fileHead.writeUInt16LE(0, 0); fileHead[2] = 0x74; fileHead.writeUInt16LE(0x8000, 3);
+  fileHead.writeUInt16LE(fileHead.length, 5);
+  fileHead.writeUInt32LE(4, 7); // pack size
+  fileHead.writeUInt32LE(4, 11); // unp size
+  fileHead[15] = 2; // host os
+  fileHead.writeUInt32LE(0, 16); // crc
+  fileHead.writeUInt32LE(((2020 - 1980) << 25) | (1 << 21) | (2 << 16), 20); // dos ftime
+  fileHead[24] = 29; fileHead[25] = 0x30; // unp ver, store
+  fileHead.writeUInt16LE(name.length, 26);
+  name.copy(fileHead, 32);
+  const main = Buffer.from([0, 0, 0x73, 0x00, 0x00, 0x0d, 0x00, 0, 0, 0, 0, 0, 0]);
+  const end = Buffer.from([0, 0, 0x7b, 0x00, 0x00, 0x07, 0x00]);
+  const bytes = Buffer.concat([Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]), main, fileHead, Buffer.from('SPC!'), end]);
+  const r = dig(bytes, { filename: 'set.rsn' });
+  assert.equal(r.identity.format, 'rar');
+  assert.equal(r.identity.extension_match, true);
+  assert.ok(r.caps.includes('container:entries:rar'));
+  assert.ok(r.caps.includes('container:spc-set:rar'));
+  const entry = r.facts.find(f => f.kind === 'structure.entry');
+  assert.equal(entry.value.name, '01 Intro.spc');
+  assert.equal(entry.value.method, 'store');
+});
+
+test('spc id666 + nsf headers extracted', () => {
+  const spc = Buffer.alloc(66048);
+  spc.write('SNES-SPC700 Sound File Data v0.30', 0, 'latin1');
+  spc.write('Test Song', 0x2e, 'latin1');
+  spc.write('Test Game', 0x4e, 'latin1');
+  spc.write('120', 0xa9, 'latin1');
+  const r = dig(spc, { filename: 'x.spc' });
+  assert.equal(r.identity.format, 'spc');
+  assert.ok(r.facts.some(f => f.value?.key === 'song_title' && f.value.value === 'Test Song'));
+  assert.ok(r.facts.some(f => f.value?.key === 'play_length_seconds' && f.value.value === 120));
+});

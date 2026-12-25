@@ -524,4 +524,248 @@ export const zip = {
   },
 };
 
-export const PLUGINS = [png, jpeg, webp, tiff, wav, mp3, pdf, zip];
+
+// ---------- rar (incl .rsn spc sets) ----------
+
+const RAR_METHODS = { 0x30: 'store', 0x31: 'fastest', 0x32: 'fast', 0x33: 'normal', 0x34: 'good', 0x35: 'best' };
+
+function rar4(bytes, caps, facts) {
+  let o = 7, entries = 0, solid = false;
+  while (o + 7 <= bytes.length && entries < 2000) {
+    const type = bytes[o + 2], flags = u16le(bytes, o + 3), headSize = u16le(bytes, o + 5);
+    if (headSize < 7) break;
+    const addSize = flags & 0x8000 ? u32le(bytes, o + 7) : 0;
+    if (type === 0x73) { // main header
+      solid = !!(flags & 0x0008);
+      if (solid) caps.add('container:solid:rar');
+    } else if (type === 0x74) { // file header
+      let p = o + 7;
+      const packSize = u32le(bytes, p); p += 4;
+      const unpSize = u32le(bytes, p); p += 4;
+      p += 1; // host os
+      p += 4; // file crc
+      const ftime = u32le(bytes, p); p += 4;
+      p += 1; // unp ver
+      const method = bytes[p]; p += 1;
+      const nameSize = u16le(bytes, p); p += 2;
+      p += 4; // attr
+      let hiPack = 0, hiUnp = 0;
+      if (flags & 0x0100) { hiPack = u32le(bytes, p); hiUnp = u32le(bytes, p + 4); p += 8; }
+      const name = latin1(bytes, p, Math.min(p + nameSize, o + headSize)).split('\0')[0];
+      const mtime = dosTime(ftime & 0xffff, ftime >>> 16);
+      facts.push(fact('structure.entry', {
+        name, method: RAR_METHODS[method] ?? method,
+        compressed_size: packSize + hiPack * 2 ** 32, size: unpSize + hiUnp * 2 ** 32,
+        modified: mtime, directory: !!(flags & 0xe000) && (flags >> 13) === 7,
+      }, 'rar.file-header', 'container:entries:rar', o));
+      if (mtime) { caps.add('meta:timestamp:rar-entry'); facts.push(fact('meta.timestamp', mtime, `rar.entry.${name}`, 'meta:timestamp:rar-entry', o)); }
+      entries++;
+    } else if (type === 0x7b) { // end of archive
+      o += headSize + addSize;
+      break;
+    }
+    o += headSize + addSize;
+  }
+  facts.push(fact('meta.number', entries, 'rar.entry-count', 'container:entries:rar', 0));
+  facts.push(fact('meta.text', { key: 'rar_version', value: '4.x' }, 'rar.signature', 'container:entries:rar', 0));
+  if (solid) facts.push(fact('meta.text', { key: 'solid_archive', value: 'yes' }, 'rar.main-header', 'container:solid:rar', 0));
+  return o;
+}
+
+function rar5(bytes, caps, facts) {
+  const vint = (p) => {
+    let v = 0, shift = 0;
+    while (p < bytes.length) {
+      const b = bytes[p++];
+      v += (b & 0x7f) * 2 ** shift;
+      if (!(b & 0x80)) break;
+      shift += 7;
+    }
+    return [v, p];
+  };
+  let o = 8, entries = 0;
+  while (o + 5 <= bytes.length && entries < 2000) {
+    let p = o + 4; // header crc
+    let headSize; [headSize, p] = vint(p);
+    const headStart = p;
+    let type, headFlags;
+    [type, p] = vint(p);
+    [headFlags, p] = vint(p);
+    let extraSize = 0, dataSize = 0;
+    if (headFlags & 1) [extraSize, p] = vint(p);
+    if (headFlags & 2) [dataSize, p] = vint(p);
+    if (type === 1) { // main
+      let archiveFlags; [archiveFlags, p] = vint(p);
+      if (archiveFlags & 1) {
+        caps.add('container:solid:rar');
+        facts.push(fact('meta.text', { key: 'solid_archive', value: 'yes' }, 'rar.main-header', 'container:solid:rar', o));
+      }
+    } else if (type === 2 || type === 3) { // file / service
+      let fileFlags, unpSize, attrs;
+      [fileFlags, p] = vint(p);
+      [unpSize, p] = vint(p);
+      [attrs, p] = vint(p);
+      let mtime = null;
+      if (fileFlags & 2) { mtime = new Date(u32le(bytes, p) * 1000).toISOString(); p += 4; }
+      if (fileFlags & 4) p += 4; // data crc
+      let compInfo; [compInfo, p] = vint(p);
+      let hostOs; [hostOs, p] = vint(p);
+      let nameLen; [nameLen, p] = vint(p);
+      const name = utf8(bytes, p, p + nameLen);
+      const method = (compInfo >> 7) & 7;
+      facts.push(fact('structure.entry', {
+        name, method: method === 0 ? 'store' : `rar5-level-${method}`,
+        compressed_size: dataSize, size: unpSize, modified: mtime,
+        directory: !!(fileFlags & 1),
+      }, 'rar.file-header', 'container:entries:rar', o));
+      if (mtime) { caps.add('meta:timestamp:rar-entry'); facts.push(fact('meta.timestamp', mtime, `rar.entry.${name}`, 'meta:timestamp:rar-entry', o)); }
+      entries++;
+    }
+    o = headStart + headSize + dataSize;
+    if (type === 5) break; // end header
+  }
+  facts.push(fact('meta.number', entries, 'rar.entry-count', 'container:entries:rar', 0));
+  facts.push(fact('meta.text', { key: 'rar_version', value: '5.x' }, 'rar.signature', 'container:entries:rar', 0));
+  return o;
+}
+
+export const rar = {
+  id: 'rar', formats: ['rar'],
+  extract(bytes) {
+    const caps = new Set(['container:entries:rar']);
+    const facts = [];
+    const is5 = bytes.length > 7 && bytes[6] === 1 && bytes[7] === 0;
+    const end = is5 ? rar5(bytes, caps, facts) : rar4(bytes, caps, facts);
+    // .rsn convention: a rar whose entries are .spc tracks
+    const entries = facts.filter(f => f.kind === 'structure.entry');
+    if (entries.length && entries.every(f => /\.spc$/i.test(f.value.name) || f.value.directory)) {
+      caps.add('container:spc-set:rar');
+      facts.push(fact('meta.text', { key: 'archive_kind', value: 'spc set (.rsn convention)' }, 'rar.entries', 'container:spc-set:rar', 0));
+    }
+    return { caps: [...caps], facts, logicalEnd: Math.min(end, bytes.length) };
+  },
+};
+
+// ---------- chiptune headers ----------
+
+const trimField = (bytes, a, b) => latin1(bytes, a, b).replace(/\0.*$/s, '').trim();
+
+export const spc = {
+  id: 'spc', formats: ['spc'],
+  extract(bytes) {
+    const caps = new Set(), facts = [];
+    const fields = [
+      ['song_title', 0x2e, 0x4e], ['game_title', 0x4e, 0x6e], ['dumper', 0x6e, 0x7e],
+      ['comments', 0x7e, 0x9e], ['date_dumped', 0x9e, 0xa9], ['artist', 0xb1, 0xd1],
+    ];
+    for (const [key, a, b] of fields) {
+      const v = trimField(bytes, a, b);
+      if (v && /^[\x20-\x7e]+$/.test(v)) {
+        caps.add('meta:text:spc-id666');
+        facts.push(fact('meta.text', { key, value: v }, `spc.id666.${key}`, 'meta:text:spc-id666', a));
+      }
+    }
+    const secs = trimField(bytes, 0xa9, 0xac), fade = trimField(bytes, 0xac, 0xb1);
+    if (/^\d+$/.test(secs)) facts.push(fact('meta.number', { key: 'play_length_seconds', value: +secs }, 'spc.id666.length', 'meta:number:spc-id666', 0xa9));
+    if (/^\d+$/.test(fade)) facts.push(fact('meta.number', { key: 'fade_ms', value: +fade }, 'spc.id666.fade', 'meta:number:spc-id666', 0xac));
+    if (facts.some(f => f.cap === 'meta:number:spc-id666')) caps.add('meta:number:spc-id666');
+    return { caps: [...caps], facts };
+  },
+};
+
+export const nsf = {
+  id: 'nsf', formats: ['nsf'],
+  extract(bytes) {
+    const caps = new Set(['audio:tracks:nsf']), facts = [];
+    facts.push(fact('meta.number', { key: 'songs', value: bytes[6] }, 'nsf.header.songs', 'audio:tracks:nsf', 6));
+    facts.push(fact('meta.number', { key: 'starting_song', value: bytes[7] }, 'nsf.header.start', 'audio:tracks:nsf', 7));
+    for (const [key, a] of [['title', 14], ['artist', 46], ['copyright', 78]]) {
+      const v = trimField(bytes, a, a + 32);
+      if (v) { caps.add('meta:text:nsf'); facts.push(fact('meta.text', { key, value: v }, `nsf.header.${key}`, 'meta:text:nsf', a)); }
+    }
+    const chips = [];
+    if (bytes[123] & 1) chips.push('VRC6');
+    if (bytes[123] & 2) chips.push('VRC7');
+    if (bytes[123] & 4) chips.push('FDS');
+    if (bytes[123] & 8) chips.push('MMC5');
+    if (bytes[123] & 16) chips.push('Namco 163');
+    if (bytes[123] & 32) chips.push('Sunsoft 5B');
+    if (chips.length) { caps.add('audio:expansion-chips:nsf'); facts.push(fact('meta.text', { key: 'expansion_chips', value: chips.join(', ') }, 'nsf.header.chips', 'audio:expansion-chips:nsf', 123)); }
+    return { caps: [...caps], facts };
+  },
+};
+
+export const gbs = {
+  id: 'gbs', formats: ['gbs'],
+  extract(bytes) {
+    const caps = new Set(['audio:tracks:gbs']), facts = [];
+    facts.push(fact('meta.number', { key: 'songs', value: bytes[4] }, 'gbs.header.songs', 'audio:tracks:gbs', 4));
+    facts.push(fact('meta.number', { key: 'starting_song', value: bytes[5] }, 'gbs.header.start', 'audio:tracks:gbs', 5));
+    for (const [key, a] of [['title', 16], ['author', 48], ['copyright', 80]]) {
+      const v = trimField(bytes, a, a + 32);
+      if (v) { caps.add('meta:text:gbs'); facts.push(fact('meta.text', { key, value: v }, `gbs.header.${key}`, 'meta:text:gbs', a)); }
+    }
+    return { caps: [...caps], facts };
+  },
+};
+
+export const sid = {
+  id: 'sid', formats: ['sid'],
+  extract(bytes) {
+    const caps = new Set(['audio:tracks:sid']), facts = [];
+    const kind = latin1(bytes, 0, 4);
+    facts.push(fact('meta.text', { key: 'sid_kind', value: kind }, 'sid.header.kind', 'audio:tracks:sid', 0));
+    facts.push(fact('meta.number', { key: 'version', value: u16be(bytes, 4) }, 'sid.header.version', 'audio:tracks:sid', 4));
+    facts.push(fact('meta.number', { key: 'songs', value: u16be(bytes, 14) }, 'sid.header.songs', 'audio:tracks:sid', 14));
+    facts.push(fact('meta.number', { key: 'starting_song', value: u16be(bytes, 16) }, 'sid.header.start', 'audio:tracks:sid', 16));
+    for (const [key, a] of [['title', 22], ['author', 54], ['released', 86]]) {
+      const v = trimField(bytes, a, a + 32);
+      if (v) { caps.add('meta:text:sid'); facts.push(fact('meta.text', { key, value: v }, `sid.header.${key}`, 'meta:text:sid', a)); }
+    }
+    return { caps: [...caps], facts };
+  },
+};
+
+export const vgm = {
+  id: 'vgm', formats: ['vgm'],
+  extract(bytes) {
+    const caps = new Set(['audio:stream:vgm']), facts = [];
+    const ver = u32le(bytes, 8);
+    facts.push(fact('meta.text', { key: 'vgm_version', value: `${(ver >> 8) & 0xff}.${(ver & 0xff).toString(16).padStart(2, '0')}` }, 'vgm.header.version', 'audio:stream:vgm', 8));
+    const samples = u32le(bytes, 0x18);
+    if (samples) facts.push(fact('meta.number', { key: 'length_seconds', value: Math.round(samples / 441) / 100 }, 'vgm.header.length', 'audio:stream:vgm', 0x18));
+    const gd3rel = u32le(bytes, 0x14);
+    if (gd3rel) {
+      const g = 0x14 + gd3rel;
+      if (latin1(bytes, g, g + 4) === 'Gd3 ') {
+        caps.add('meta:text:vgm-gd3');
+        let p = g + 12;
+        const keys = ['title', 'title_jp', 'game', 'game_jp', 'system', 'system_jp', 'author', 'author_jp', 'date', 'creator', 'notes'];
+        for (const key of keys) {
+          let s = '';
+          while (p + 1 < bytes.length && (bytes[p] || bytes[p + 1])) {
+            s += String.fromCharCode(bytes[p] | (bytes[p + 1] << 8));
+            p += 2;
+          }
+          p += 2;
+          if (s.trim()) facts.push(fact('meta.text', { key, value: s.trim() }, `vgm.gd3.${key}`, 'meta:text:vgm-gd3', g));
+        }
+      }
+    }
+    return { caps: [...caps], facts };
+  },
+};
+
+export const midi = {
+  id: 'midi', formats: ['midi'],
+  extract(bytes) {
+    const caps = new Set(['audio:tracks:midi']), facts = [];
+    facts.push(fact('meta.number', { key: 'format', value: u16be(bytes, 8) }, 'midi.header.format', 'audio:tracks:midi', 8));
+    facts.push(fact('meta.number', { key: 'tracks', value: u16be(bytes, 10) }, 'midi.header.tracks', 'audio:tracks:midi', 10));
+    const div = u16be(bytes, 12);
+    facts.push(fact('meta.number', { key: 'division', value: div }, 'midi.header.division', 'audio:tracks:midi', 12));
+    return { caps: [...caps], facts };
+  },
+};
+
+export const PLUGINS = [png, jpeg, webp, tiff, wav, mp3, pdf, zip, rar, spc, nsf, gbs, sid, vgm, midi];
