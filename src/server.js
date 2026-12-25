@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { runDig } from './run.js';
 import { MAX_BYTES } from './dig.js';
 import { PLUGINS, generic } from './plugins.js';
+import { MORE_PLUGINS } from './more-plugins.js';
 import { describePresenters, validatePresenter } from './present.js';
 
 const port = Number(process.env.PORT ?? 8787);
@@ -33,7 +34,7 @@ const server = createServer(async (req, res) => {
   if (read && url.pathname === '/healthz') return send(200, 'application/json', '{"ok":true}');
   if (read && url.pathname === '/api/plugins') {
     return send(200, 'application/json', JSON.stringify({
-      plugins: [...PLUGINS, generic].map(p => ({ id: p.id, formats: p.formats })),
+      plugins: [...PLUGINS, ...MORE_PLUGINS, generic].map(p => ({ id: p.id, formats: p.formats })),
       note: 'caps are advertised per file from observation, in the dig report',
     }));
   }

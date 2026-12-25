@@ -73,6 +73,18 @@ cap. hostile files are the input class.
   the full list client-side from the captured file and
   searches/filters it in the tab; `diglet --strings` prints
   them from the cli.
+- **container expansion**: entries a plugin can hand back as
+  bytes (zip store/deflate, gzip, tar, rar stored) are dug
+  recursively — `report.children[]` each carries a full nested
+  report, depth-capped at 3 with a shared child/byte budget so
+  zip bombs stay boring. entries that can't expand say why
+  (rar-compressed, unusual zip method, budget). the web facts
+  pane renders children as expandable sections; the cli
+  indents nested summaries.
+- **extractors** cover tracker modules (mod/xm/it/s3m),
+  chiptune (spc/nsf/nsfe/gbs/sid/vgm/psf/ay/hes/kss/sap/midi),
+  and flac/ogg/mp4/ebml/gif/bmp/elf/pe/gzip/7z/xz/zstd/
+  sqlite/wasm headers and metadata.
 - **patterns** run over facts + identity: mismatch,
   timestamp disagreement, embedded files, trailing data,
   interesting strings, entropy spikes, metadata absence,

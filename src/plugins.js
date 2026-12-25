@@ -3,7 +3,7 @@
 // no external binaries; node builtins only (crypto, zlib).
 
 import { createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { inflateSync, inflateRawSync } from 'node:zlib';
 import { SIGNATURES } from './identify.js';
 import { exifFacts, iccFacts, xmpFacts } from './exif.js';
 
@@ -507,6 +507,7 @@ export const zip = {
       facts.push(fact('meta.text', { key: 'archive_comment', value: latin1(bytes, eocd + 22, eocd + 22 + commentLen).slice(0, 500) }, 'zip.comment', 'meta:text:zip-comment', eocd));
     }
     let o = cdOffset, seen = 0;
+    const entries = [];
     while (o + 46 <= bytes.length && u32le(bytes, o) === 0x02014b50 && seen < 1000) {
       const method = u16le(bytes, o + 10);
       const mtime = dosTime(u16le(bytes, o + 14), u16le(bytes, o + 12));
@@ -516,11 +517,28 @@ export const zip = {
       facts.push(fact('structure.entry', { name, method, compressed_size: compSize, size: rawSize, modified: mtime }, 'zip.central-directory', 'container:entries:zip', o));
       if (mtime) { caps.add('meta:timestamp:zip-entry'); facts.push(fact('meta.timestamp', mtime, `zip.entry.${name}`, 'meta:timestamp:zip-entry', o)); }
       if (method !== 0 && method !== 8) caps.add('container:unusual-compression:zip');
+      // entry bytes for recursive digging, when we can get them
+      if (!name.endsWith('/') && rawSize <= 32 * 1024 * 1024) {
+        try {
+          const lh = u32le(bytes, o + 42);
+          if (u32le(bytes, lh) === 0x04034b50) {
+            const dataStart = lh + 30 + u16le(bytes, lh + 26) + u16le(bytes, lh + 28);
+            const comp = bytes.subarray(dataStart, dataStart + compSize);
+            const data = method === 0 ? Buffer.from(comp)
+              : method === 8 ? inflateRawSync(comp, { maxOutputLength: 32 * 1024 * 1024 })
+              : null;
+            if (data) entries.push({ name, size: rawSize, bytes: data });
+            else entries.push({ name, size: rawSize, reason: `compression method ${method} not expanded` });
+          }
+        } catch (err) {
+          entries.push({ name, size: rawSize, reason: `inflate failed: ${err.message}` });
+        }
+      }
       o += 46 + nameLen + extraLen + cLen;
       seen++;
     }
     facts.push(fact('meta.number', count, 'zip.entry-count', 'container:entries:zip', eocd));
-    return { caps: [...caps], facts, logicalEnd: eocd + 22 + commentLen, truncated: seen < count };
+    return { caps: [...caps], facts, entries, logicalEnd: eocd + 22 + commentLen, truncated: seen < count };
   },
 };
 
@@ -529,7 +547,7 @@ export const zip = {
 
 const RAR_METHODS = { 0x30: 'store', 0x31: 'fastest', 0x32: 'fast', 0x33: 'normal', 0x34: 'good', 0x35: 'best' };
 
-function rar4(bytes, caps, facts) {
+function rar4(bytes, caps, facts, entryBytes) {
   let o = 7, entries = 0, solid = false;
   while (o + 7 <= bytes.length && entries < 2000) {
     const type = bytes[o + 2], flags = u16le(bytes, o + 3), headSize = u16le(bytes, o + 5);
@@ -559,6 +577,11 @@ function rar4(bytes, caps, facts) {
         modified: mtime, directory: !!(flags & 0xe000) && (flags >> 13) === 7,
       }, 'rar.file-header', 'container:entries:rar', o));
       if (mtime) { caps.add('meta:timestamp:rar-entry'); facts.push(fact('meta.timestamp', mtime, `rar.entry.${name}`, 'meta:timestamp:rar-entry', o)); }
+      if (method === 0x30 && !(flags & 0xe000 && (flags >> 13) === 7)) {
+        entryBytes.push({ name, size: unpSize, bytes: Buffer.from(bytes.subarray(o + headSize, o + headSize + packSize)) });
+      } else if (!(flags & 0xe000 && (flags >> 13) === 7)) {
+        entryBytes.push({ name, size: unpSize, reason: 'rar-compressed entry not expanded (no rar decoder yet)' });
+      }
       entries++;
     } else if (type === 0x7b) { // end of archive
       o += headSize + addSize;
@@ -572,7 +595,7 @@ function rar4(bytes, caps, facts) {
   return o;
 }
 
-function rar5(bytes, caps, facts) {
+function rar5(bytes, caps, facts, entryBytes) {
   const vint = (p) => {
     let v = 0, shift = 0;
     while (p < bytes.length) {
@@ -619,6 +642,11 @@ function rar5(bytes, caps, facts) {
         directory: !!(fileFlags & 1),
       }, 'rar.file-header', 'container:entries:rar', o));
       if (mtime) { caps.add('meta:timestamp:rar-entry'); facts.push(fact('meta.timestamp', mtime, `rar.entry.${name}`, 'meta:timestamp:rar-entry', o)); }
+      if (method === 0x30 && !(flags & 0xe000 && (flags >> 13) === 7)) {
+        entryBytes.push({ name, size: unpSize, bytes: Buffer.from(bytes.subarray(o + headSize, o + headSize + packSize)) });
+      } else if (!(flags & 0xe000 && (flags >> 13) === 7)) {
+        entryBytes.push({ name, size: unpSize, reason: 'rar-compressed entry not expanded (no rar decoder yet)' });
+      }
       entries++;
     }
     o = headStart + headSize + dataSize;
@@ -635,14 +663,15 @@ export const rar = {
     const caps = new Set(['container:entries:rar']);
     const facts = [];
     const is5 = bytes.length > 7 && bytes[6] === 1 && bytes[7] === 0;
-    const end = is5 ? rar5(bytes, caps, facts) : rar4(bytes, caps, facts);
+    const entries = [];
+    const end = is5 ? rar5(bytes, caps, facts, entries) : rar4(bytes, caps, facts, entries);
     // .rsn convention: a rar whose entries are .spc tracks
-    const entries = facts.filter(f => f.kind === 'structure.entry');
-    if (entries.length && entries.every(f => /\.spc$/i.test(f.value.name) || f.value.directory)) {
+    const entryFacts = facts.filter(f => f.kind === 'structure.entry');
+    if (entryFacts.length && entryFacts.every(f => /\.spc$/i.test(f.value.name) || f.value.directory)) {
       caps.add('container:spc-set:rar');
       facts.push(fact('meta.text', { key: 'archive_kind', value: 'spc set (.rsn convention)' }, 'rar.entries', 'container:spc-set:rar', 0));
     }
-    return { caps: [...caps], facts, logicalEnd: Math.min(end, bytes.length) };
+    return { caps: [...caps], facts, entries, logicalEnd: Math.min(end, bytes.length) };
   },
 };
 
@@ -734,6 +763,15 @@ export const vgm = {
     facts.push(fact('meta.text', { key: 'vgm_version', value: `${(ver >> 8) & 0xff}.${(ver & 0xff).toString(16).padStart(2, '0')}` }, 'vgm.header.version', 'audio:stream:vgm', 8));
     const samples = u32le(bytes, 0x18);
     if (samples) facts.push(fact('meta.number', { key: 'length_seconds', value: Math.round(samples / 441) / 100 }, 'vgm.header.length', 'audio:stream:vgm', 0x18));
+    // chip clocks: nonzero = that chip is driven by this stream
+    const CHIPS = [[0x0c,'SN76489'],[0x10,'YM2413'],[0x2c,'YM2612'],[0x30,'YM2151'],[0x38,'Sega PCM'],[0x40,'RF5C68'],[0x44,'YM2203'],[0x48,'YM2608'],[0x4c,'YM2610'],[0x50,'YM3812'],[0x54,'YM3526'],[0x58,'Y8950'],[0x5c,'YMF262'],[0x60,'YMF278B'],[0x64,'YMF271'],[0x68,'YMZ280B'],[0x6c,'RF5C164'],[0x70,'PWM'],[0x74,'AY8910'],[0x80,'Game Boy DMG'],[0x84,'NES APU'],[0x88,'MultiPCM'],[0x8c,'uPD7759'],[0x90,'OKIM6258'],[0x94,'OKIM6295'],[0x98,'K051649'],[0x9c,'K054539'],[0xa0,'HuC6280'],[0xa4,'C140'],[0xa8,'K053260'],[0xac,'Pokey'],[0xb0,'QSound'],[0xb4,'SCSP']];
+    const dataOff = u32le(bytes, 0x34) ? 0x34 + u32le(bytes, 0x34) : 0x40;
+    const chips = CHIPS.filter(([off]) => off + 4 <= Math.max(dataOff, 0x40) && (u32le(bytes, off) & 0x3fffffff) > 0)
+      .map(([off, name]) => `${name} @ ${(u32le(bytes, off) & 0x3fffffff) / 1e6}mhz`);
+    if (chips.length) {
+      caps.add('audio:chips:vgm');
+      facts.push(fact('meta.text', { key: 'chips', value: chips.join(', ') }, 'vgm.header.chip-clocks', 'audio:chips:vgm', 0x0c));
+    }
     const gd3rel = u32le(bytes, 0x14);
     if (gd3rel) {
       const g = 0x14 + gd3rel;

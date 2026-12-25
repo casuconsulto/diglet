@@ -115,3 +115,58 @@ test('spc id666 + nsf headers extracted', () => {
   assert.ok(r.facts.some(f => f.value?.key === 'song_title' && f.value.value === 'Test Song'));
   assert.ok(r.facts.some(f => f.value?.key === 'play_length_seconds' && f.value.value === 120));
 });
+
+test('tracker + platform extractors: xm, flac, psf tags', () => {
+  const xm = Buffer.alloc(336);
+  xm.write('Extended Module: ', 0, 'latin1');
+  xm.write('dead feelings', 17, 'latin1');
+  xm.write('FastTracker v2.00', 38, 'latin1');
+  xm.writeUInt16LE(0x0104, 58);
+  xm.writeUInt32LE(276, 60);
+  xm.writeUInt16LE(39, 64); xm.writeUInt16LE(6, 68);
+  xm.writeUInt16LE(39, 70); xm.writeUInt16LE(31, 72);
+  const rx = dig(xm, { filename: 'x.xm' });
+  assert.equal(rx.identity.format, 'xm');
+  assert.ok(rx.facts.some(f => f.value?.key === 'channels' && f.value.value === 6));
+  assert.ok(rx.facts.some(f => f.value?.key === 'title' && f.value.value === 'dead feelings'));
+
+  const psf = Buffer.concat([
+    Buffer.from('PSF\x01', 'latin1'),
+    Buffer.from([0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]),
+    Buffer.from('exe!'),
+    Buffer.from('[TAG]\ntitle=Test\nartist=Someone\nlength=1:23\n'),
+  ]);
+  const rp = dig(psf, { filename: 'x.minipsf' });
+  assert.equal(rp.identity.format, 'psf');
+  assert.ok(rp.facts.some(f => f.value?.key === 'title' && f.value.value === 'Test'));
+});
+
+test('container expansion: zip inside gzip, recursive children', async () => {
+  const { gzipSync, deflateRawSync } = await import('node:zlib');
+  // build a stored zip with one text entry
+  const name = Buffer.from('note.txt');
+  const data = Buffer.from('nested hello from inside the zip');
+  const local = Buffer.alloc(30 + name.length);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(name.length, 26); name.copy(local, 30);
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(name.length, 28); central.writeUInt32LE(0, 42);
+  name.copy(central, 46);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length, 12);
+  eocd.writeUInt32LE(local.length + data.length, 16);
+  const zipBytes = Buffer.concat([local, data, central, eocd]);
+  const r = dig(gzipSync(zipBytes), { filename: 'bundle.zip.gz' });
+  assert.equal(r.identity.format, 'gzip');
+  assert.equal(r.children.length, 1);
+  const zipReport = r.children[0].report;
+  assert.equal(zipReport.identity.format, 'zip');
+  assert.equal(zipReport.children.length, 1);
+  assert.equal(zipReport.children[0].name, 'note.txt');
+  assert.equal(zipReport.children[0].report.size, data.length);
+  assert.ok(zipReport.children[0].report.strings.items.some(s => s.text.includes('nested hello')));
+});

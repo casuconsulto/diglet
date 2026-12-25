@@ -36,6 +36,9 @@
   #pane-facts td { padding: 3px 8px 3px 0; vertical-align: top; overflow-wrap: anywhere; }
   #pane-facts td:first-child { opacity: .65; width: 38%; }
   #pane-facts .detail { opacity: .55; font-size: 13px; }
+  #pane-facts details.child { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+  #pane-facts details.child > summary { cursor: pointer; overflow-wrap: anywhere; }
+  #pane-facts .child-body { margin-left: 8px; }
   .strings-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .strings-controls input[type="search"] { flex: 1; min-width: 160px; font: inherit; padding: 8px; }
   .strings-controls select, .strings-controls input[type="number"] { font: inherit; padding: 8px; }
@@ -235,10 +238,19 @@ async function dig(file) {
     document.getElementById('pane-patterns').innerHTML = r.patterns.length
       ? '<ul>' + r.patterns.map(p => `<li class="sev-${p.severity}"><strong>${esc(p.id)}</strong> (${p.severity}): ${esc(p.summary)}</li>`).join('') + '</ul>'
       : '<p>nothing surfaced.</p>';
-    document.getElementById('pane-facts').innerHTML = (r.presentation ?? []).map(sec =>
-      `<h3>${esc(sec.title)}</h3><table>` + sec.rows.map(row =>
-        `<tr><td>${esc(row.label)}</td><td>${esc(row.value)}${row.detail ? ` <span class="detail">${esc(row.detail)}</span>` : ''}</td></tr>`).join('') + '</table>'
-    ).join('') || '<p>no facts.</p>';
+    const renderReport = (rep) =>
+      (rep.presentation ?? []).map(sec =>
+        `<h3>${esc(sec.title)}</h3><table>` + sec.rows.map(row =>
+          `<tr><td>${esc(row.label)}</td><td>${esc(row.value)}${row.detail ? ` <span class="detail">${esc(row.detail)}</span>` : ''}</td></tr>`).join('') + '</table>'
+      ).join('') +
+      (rep.patterns?.length ? '<h3>patterns</h3>' + rep.patterns.map(p =>
+        `<p>[${esc(p.severity)}] ${esc(p.id)}: ${esc(p.summary)}</p>`).join('') : '') +
+      (rep.children?.length ? '<h3>inside</h3>' + rep.children.map(child =>
+        child.report
+          ? `<details class="child"><summary>${esc(child.name)} — ${esc(child.report.identity.format ?? 'unknown')}, ${child.report.size} bytes</summary><div class="child-body">${renderReport(child.report)}</div></details>`
+          : `<p>${esc(child.name)} — not expanded: ${esc(child.reason ?? '')}</p>`
+      ).join('') : '');
+    document.getElementById('pane-facts').innerHTML = renderReport(r) || '<p>no facts.</p>';
     document.getElementById('pane-caps').innerHTML = r.caps.map(c => `<span class="cap">${esc(c)}</span>`).join('');
     document.getElementById('raw').textContent = JSON.stringify(r, null, 2);
   } catch (err) {

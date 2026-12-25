@@ -13,19 +13,23 @@ if (!files.length || args.includes('--help')) {
   process.exit(files.length ? 0 : 2);
 }
 
-function summarize(r) {
+function summarize(r, indent = '') {
   const lines = [];
-  lines.push(`${r.filename ?? '(stdin)'} — ${r.size} bytes`);
-  lines.push(`  identity: ${r.identity.format ?? 'unknown'} (${r.identity.mime})` +
+  lines.push(`${indent}${r.filename ?? '(stdin)'} — ${r.size} bytes`);
+  lines.push(`${indent}  identity: ${r.identity.format ?? 'unknown'} (${r.identity.mime})` +
     (r.identity.extension ? `, extension .${r.identity.extension}` +
       (r.identity.extension_match === false ? ' MISMATCH' : '') : ''));
-  lines.push(`  caps: ${r.caps.join(' ')}`);
+  lines.push(`${indent}  caps: ${r.caps.join(' ')}`);
   for (const sec of r.presentation ?? []) {
-    lines.push(`  ${sec.title}:`);
-    for (const row of sec.rows) lines.push(`    ${row.label}: ${row.value}${row.detail ? ` (${row.detail})` : ''}`);
+    lines.push(`${indent}  ${sec.title}:`);
+    for (const row of sec.rows) lines.push(`${indent}    ${row.label}: ${row.value}${row.detail ? ` (${row.detail})` : ''}`);
   }
-  for (const p of r.patterns) lines.push(`  [${p.severity}] ${p.id}: ${p.summary}`);
-  for (const e of r.errors) lines.push(`  plugin error (${e.plugin}): ${e.error}`);
+  for (const p of r.patterns) lines.push(`${indent}  [${p.severity}] ${p.id}: ${p.summary}`);
+  for (const e of r.errors) lines.push(`${indent}  plugin error (${e.plugin}): ${e.error}`);
+  for (const child of r.children ?? []) {
+    if (child.report) lines.push(summarize(child.report, indent + '  ↳ '));
+    else lines.push(`${indent}  ↳ ${child.name} — not expanded: ${child.reason}`);
+  }
   return lines.join('\n');
 }
 

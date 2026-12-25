@@ -2,12 +2,19 @@
 
 import { identify } from './identify.js';
 import { PLUGINS, generic } from './plugins.js';
+import { MORE_PLUGINS } from './more-plugins.js';
+const ALL_PLUGINS = [...PLUGINS, ...MORE_PLUGINS];
 import { runPatterns } from './patterns.js';
 import { present, validatePresenter } from './present.js';
 
 export const MAX_BYTES = 64 * 1024 * 1024;
 
-export function dig(bytes, { filename = null, presenters = [] } = {}) {
+// container expansion: entries a plugin can hand back as bytes get
+// dug recursively. depth and a shared budget keep zip bombs boring.
+export const EXPANSION = { maxDepth: 3, maxChildren: 200, maxTotalBytes: 64 * 1024 * 1024 };
+
+export function dig(bytes, { filename = null, presenters = [], depth = 0, budget = null, expand = true } = {}) {
+  if (!budget) budget = { children: EXPANSION.maxChildren, bytes: EXPANSION.maxTotalBytes };
   for (const p of presenters) {
     const errors = validatePresenter(p);
     if (errors.length) throw new Error(`invalid presenter ${p?.id ?? '?'}: ${errors.join('; ')}`);
@@ -18,6 +25,7 @@ export function dig(bytes, { filename = null, presenters = [] } = {}) {
   const facts = [];
   const errors = [];
   let logicalEnd = null, truncated = false, strings = null;
+  const entryBytes = [];
 
   const run = plugin => {
     try {
@@ -27,13 +35,14 @@ export function dig(bytes, { filename = null, presenters = [] } = {}) {
       if (r.logicalEnd != null) logicalEnd = r.logicalEnd;
       if (r.truncated) truncated = true;
       if (r.strings) strings = r.strings;
+      if (r.entries) entryBytes.push(...r.entries);
     } catch (err) {
       // hostile file degrades one plugin, never the report
       errors.push({ plugin: plugin.id, error: String(err?.message ?? err) });
     }
   };
 
-  for (const p of PLUGINS) if (p.formats.includes(identity.format)) run(p);
+  for (const p of ALL_PLUGINS) if (p.formats.includes(identity.format)) run(p);
   run(generic);
 
   const capList = [...caps].sort();
@@ -50,5 +59,28 @@ export function dig(bytes, { filename = null, presenters = [] } = {}) {
     strings: strings ?? { total: 0, stored: 0, truncated: false, items: [] },
   };
   report.presentation = present(report, presenters);
+  if (expand && entryBytes.length) {
+    caps.add('container:expandable');
+    report.caps = [...caps].sort();
+    report.children = entryBytes.map(entry => {
+      const child = { name: entry.name, size: entry.size ?? entry.bytes?.length ?? null };
+      if (!entry.bytes) {
+        child.expandable = false;
+        child.reason = entry.reason ?? 'entry bytes unavailable';
+      } else if (depth >= EXPANSION.maxDepth) {
+        child.expandable = false;
+        child.reason = `depth cap (${EXPANSION.maxDepth}) reached`;
+      } else if (budget.children <= 0 || budget.bytes < entry.bytes.length) {
+        child.expandable = false;
+        child.reason = 'expansion budget exhausted';
+      } else {
+        budget.children--;
+        budget.bytes -= entry.bytes.length;
+        child.expandable = true;
+        child.report = dig(entry.bytes, { filename: entry.name, presenters, depth: depth + 1, budget, expand });
+      }
+      return child;
+    });
+  }
   return report;
 }

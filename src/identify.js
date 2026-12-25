@@ -26,10 +26,21 @@ export const FORMATS = {
   wasm: { mime: 'application/wasm', exts: ['wasm'] },
   bmp:  { mime: 'image/bmp', exts: ['bmp'] },
   spc:  { mime: 'audio/x-spc', exts: ['spc'] },
-  nsf:  { mime: 'audio/x-nsf', exts: ['nsf', 'nsfe'] },
+  nsf:  { mime: 'audio/x-nsf', exts: ['nsf'] },
+  nsfe: { mime: 'audio/x-nsfe', exts: ['nsfe'] },
   gbs:  { mime: 'audio/x-gbs', exts: ['gbs'] },
   sid:  { mime: 'audio/x-sid', exts: ['sid'] },
   vgm:  { mime: 'audio/x-vgm', exts: ['vgm', 'vgz'] },
+  mod:  { mime: 'audio/x-mod', exts: ['mod'] },
+  xm:   { mime: 'audio/x-xm', exts: ['xm'] },
+  it:   { mime: 'audio/x-it', exts: ['it'] },
+  s3m:  { mime: 'audio/x-s3m', exts: ['s3m'] },
+  psf:  { mime: 'audio/x-psf', exts: ['psf', 'minipsf', 'psf2', 'minipsf2', 'ssf', 'minissf', 'dsf', 'minidsf', 'gsf', 'minigsf', 'usf', 'miniusf', '2sf', 'mini2sf'] },
+  ay:   { mime: 'audio/x-ay', exts: ['ay'] },
+  hes:  { mime: 'audio/x-hes', exts: ['hes'] },
+  kss:  { mime: 'audio/x-kss', exts: ['kss'] },
+  sap:  { mime: 'audio/x-sap', exts: ['sap'] },
+  tar:  { mime: 'application/x-tar', exts: ['tar'] },
 };
 
 const starts = (b, sig, off = 0) =>
@@ -59,10 +70,19 @@ export const SIGNATURES = [
   { format: 'wasm', sig: [0x00, 0x61, 0x73, 0x6d] },
   { format: 'spc',  sig: [...'SNES-SPC700 Sound File Data'].map(c => c.charCodeAt(0)) },
   { format: 'nsf',  sig: [...'NESM\x1a'].map(c => c.charCodeAt(0)) },
+  { format: 'nsfe', sig: [...'NSFE'].map(c => c.charCodeAt(0)) },
   { format: 'gbs',  sig: [...'GBS\x01'].map(c => c.charCodeAt(0)) },
   { format: 'sid',  sig: [...'PSID'].map(c => c.charCodeAt(0)) },
   { format: 'sid',  sig: [...'RSID'].map(c => c.charCodeAt(0)) },
   { format: 'vgm',  sig: [...'Vgm '].map(c => c.charCodeAt(0)) },
+  { format: 'xm',   sig: [...'Extended Module: '].map(c => c.charCodeAt(0)) },
+  { format: 'it',   sig: [...'IMPM'].map(c => c.charCodeAt(0)) },
+  { format: 'psf',  sig: [...'PSF'].map(c => c.charCodeAt(0)) },
+  { format: 'ay',   sig: [...'ZXAYEMUL'].map(c => c.charCodeAt(0)) },
+  { format: 'hes',  sig: [...'HESM'].map(c => c.charCodeAt(0)) },
+  { format: 'kss',  sig: [...'KSCC'].map(c => c.charCodeAt(0)) },
+  { format: 'kss',  sig: [...'KSSX'].map(c => c.charCodeAt(0)) },
+  { format: 'sap',  sig: [...'SAP\r\n'].map(c => c.charCodeAt(0)) },
 ];
 
 export function sniff(bytes) {
@@ -71,6 +91,14 @@ export function sniff(bytes) {
   if (ascii(bytes, 'RIFF') && ascii(bytes, 'WEBP', 8)) return 'webp';
   if (starts(bytes, [0x49, 0x49, 0x2a, 0x00]) || starts(bytes, [0x4d, 0x4d, 0x00, 0x2a])) return 'tiff';
   if (ascii(bytes, 'ftyp', 4)) return 'mp4';
+  if (ascii(bytes, 'SCRM', 44)) return 's3m';
+  if (ascii(bytes, 'ustar', 257)) return 'tar';
+  // mod: signature at offset 1080, channel count encoded in it
+  if (bytes.length >= 1084) {
+    const m = Buffer.from(bytes.subarray(1080, 1084)).toString('latin1');
+    if (['M.K.', 'M!K!', 'FLT4', 'FLT8', '4CHN', '6CHN', '8CHN', 'CD81', 'OKTA', 'OCTA', '16CN', '32CN'].includes(m) ||
+        /^\d\dCH$/.test(m) || /^TDZ\d$/.test(m)) return 'mod';
+  }
   if (ascii(bytes, 'BM') && bytes.length > 14) return 'bmp';
   // mp3 frame sync without id3: 11 sync bits, plausible layer/bitrate fields
   if (bytes.length > 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 &&
