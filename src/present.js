@@ -241,7 +241,11 @@ export const PRESENTERS = [
     id: 'bytes', title: 'bytes',
     claims: { kinds: ['hash', 'bytes.entropy', 'bytes.embedded'], bareNumbers: true },
     // programmatic: entropy interpretation + spike aggregation
-    render: facts => {
+    render: (facts, report) => {
+      const childFormats = new Set();
+      const collect = rep => { for (const c of rep?.children ?? []) { if (c.report) { childFormats.add(c.report.identity.format); collect(c.report); } } };
+      collect(report);
+      facts = facts.filter(f => f.kind !== 'bytes.embedded' || !childFormats.has(f.value));
       const spikes = facts.filter(f => f.source.endsWith('entropy-window'));
       const embedded = facts.filter(f => f.kind === 'bytes.embedded');
       const rows = facts.filter(f => !f.source.endsWith('entropy-window') && f.kind !== 'bytes.embedded').map(f => {
