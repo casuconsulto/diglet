@@ -80,7 +80,7 @@ const INTERESTING = [
 export const generic = {
   id: 'generic',
   formats: ['*'],
-  extract(bytes) {
+  extract(bytes, { identity } = {}) {
     const caps = new Set(['bytes:hashes:generic', 'bytes:entropy:generic']);
     const facts = [
       fact('hash', createHash('sha256').update(bytes).digest('hex'), 'generic.sha256', 'bytes:hashes:generic'),
@@ -118,6 +118,7 @@ export const generic = {
     const embedded = [];
     for (const { format, sig } of SIGNATURES) {
       if (sig.length < 3) continue; // 2-byte sigs carve noise
+      if (format === identity?.format) continue; // own structure, not embedded
       outer: for (let i = 1; i + sig.length <= bytes.length && embedded.length < 50; i++) {
         for (let j = 0; j < sig.length; j++) if (bytes[i + j] !== sig[j]) continue outer;
         embedded.push({ format, offset: i });
@@ -514,7 +515,8 @@ export const zip = {
       const compSize = u32le(bytes, o + 20), rawSize = u32le(bytes, o + 24);
       const nameLen = u16le(bytes, o + 28), extraLen = u16le(bytes, o + 30), cLen = u16le(bytes, o + 32);
       const name = utf8(bytes, o + 46, o + 46 + nameLen);
-      facts.push(fact('structure.entry', { name, method, compressed_size: compSize, size: rawSize, modified: mtime }, 'zip.central-directory', 'container:entries:zip', o));
+      const ZIP_METHODS = { 0: 'store', 8: 'deflate', 9: 'deflate64', 12: 'bzip2', 14: 'lzma', 93: 'zstd', 95: 'xz', 98: 'ppmd' };
+      facts.push(fact('structure.entry', { name, method: ZIP_METHODS[method] ?? `method ${method}`, compressed_size: compSize, size: rawSize, modified: mtime }, 'zip.central-directory', 'container:entries:zip', o));
       if (mtime) { caps.add('meta:timestamp:zip-entry'); facts.push(fact('meta.timestamp', mtime, `zip.entry.${name}`, 'meta:timestamp:zip-entry', o)); }
       if (method !== 0 && method !== 8) caps.add('container:unusual-compression:zip');
       // entry bytes for recursive digging, when we can get them
@@ -537,7 +539,7 @@ export const zip = {
       o += 46 + nameLen + extraLen + cLen;
       seen++;
     }
-    facts.push(fact('meta.number', count, 'zip.entry-count', 'container:entries:zip', eocd));
+    facts.push(fact('meta.number', { key: 'entry_count', value: count }, 'zip.entry-count', 'container:entries:zip', eocd));
     return { caps: [...caps], facts, entries, logicalEnd: eocd + 22 + commentLen, truncated: seen < count };
   },
 };
@@ -589,7 +591,7 @@ function rar4(bytes, caps, facts, entryBytes) {
     }
     o += headSize + addSize;
   }
-  facts.push(fact('meta.number', entries, 'rar.entry-count', 'container:entries:rar', 0));
+  facts.push(fact('meta.number', { key: 'entry_count', value: entries }, 'rar.entry-count', 'container:entries:rar', 0));
   facts.push(fact('meta.text', { key: 'rar_version', value: '4.x' }, 'rar.signature', 'container:entries:rar', 0));
   if (solid) facts.push(fact('meta.text', { key: 'solid_archive', value: 'yes' }, 'rar.main-header', 'container:solid:rar', 0));
   return o;
@@ -652,7 +654,7 @@ function rar5(bytes, caps, facts, entryBytes) {
     o = headStart + headSize + dataSize;
     if (type === 5) break; // end header
   }
-  facts.push(fact('meta.number', entries, 'rar.entry-count', 'container:entries:rar', 0));
+  facts.push(fact('meta.number', { key: 'entry_count', value: entries }, 'rar.entry-count', 'container:entries:rar', 0));
   facts.push(fact('meta.text', { key: 'rar_version', value: '5.x' }, 'rar.signature', 'container:entries:rar', 0));
   return o;
 }

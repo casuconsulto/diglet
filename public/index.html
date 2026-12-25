@@ -36,9 +36,9 @@
   #pane-facts td { padding: 3px 8px 3px 0; vertical-align: top; overflow-wrap: anywhere; }
   #pane-facts td:first-child { opacity: .65; width: 38%; }
   #pane-facts .detail { opacity: .55; font-size: 13px; }
-  #pane-facts details.child { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
-  #pane-facts details.child > summary { cursor: pointer; overflow-wrap: anywhere; }
-  #pane-facts .child-body { margin-left: 8px; }
+  #pane-inside details.child, #pane-facts details.child { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+  #pane-inside details.child, #pane-inside details.child > summary, #pane-facts details.child > summary { cursor: pointer; overflow-wrap: anywhere; }
+  #pane-inside .child-body, #pane-facts .child-body { margin-left: 8px; }
   .strings-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .strings-controls input[type="search"] { flex: 1; min-width: 160px; font: inherit; padding: 8px; }
   .strings-controls select, .strings-controls input[type="number"] { font: inherit; padding: 8px; }
@@ -75,6 +75,7 @@
       <button role="tab" data-pane="patterns" aria-selected="true">patterns</button>
       <button role="tab" data-pane="facts" aria-selected="false">facts</button>
       <button role="tab" data-pane="caps" aria-selected="false">caps</button>
+      <button role="tab" data-pane="inside" aria-selected="false" id="tab-inside" hidden>inside</button>
       <button role="tab" data-pane="strings" aria-selected="false">strings</button>
       <button role="tab" data-pane="json" aria-selected="false">json</button>
     </div>
@@ -82,6 +83,7 @@
     <section id="pane-patterns"></section>
     <section id="pane-facts" hidden></section>
     <section id="pane-caps" hidden></section>
+    <section id="pane-inside" hidden></section>
     <section id="pane-strings" hidden>
       <div class="strings-controls">
         <input id="strings-q" type="search" placeholder="search strings" aria-label="search strings">
@@ -250,7 +252,18 @@ async function dig(file) {
           ? `<details class="child"><summary>${esc(child.name)} — ${esc(child.report.identity.format ?? 'unknown')}, ${child.report.size} bytes</summary><div class="child-body">${renderReport(child.report)}</div></details>`
           : `<p>${esc(child.name)} — not expanded: ${esc(child.reason ?? '')}</p>`
       ).join('') : '');
-    document.getElementById('pane-facts').innerHTML = renderReport(r) || '<p>no facts.</p>';
+    document.getElementById('pane-facts').innerHTML =
+      renderReport({ ...r, children: null }) || '<p>no facts.</p>';
+    const insideTab = document.getElementById('tab-inside');
+    insideTab.hidden = !r.children?.length;
+    if (r.children?.length) {
+      insideTab.textContent = `inside (${r.children.length})`;
+      document.getElementById('pane-inside').innerHTML = r.children.map(child =>
+        child.report
+          ? `<details class="child"><summary>${esc(child.name)} — ${esc(child.report.identity.format ?? 'unknown')}, ${child.report.size} bytes</summary><div class="child-body">${renderReport(child.report)}</div></details>`
+          : `<p>${esc(child.name)} — not expanded: ${esc(child.reason ?? '')}</p>`
+      ).join('');
+    }
     document.getElementById('pane-caps').innerHTML = r.caps.map(c => `<span class="cap">${esc(c)}</span>`).join('');
     document.getElementById('raw').textContent = JSON.stringify(r, null, 2);
   } catch (err) {

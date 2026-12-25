@@ -54,11 +54,10 @@ export function dig(bytes, { filename = null, presenters = [], depth = 0, budget
     identity,
     caps: capList,
     facts,
-    patterns: runPatterns({ identity, size: bytes.length, caps: capList, facts, logicalEnd, truncated }),
+    patterns: [],
     errors,
     strings: strings ?? { total: 0, stored: 0, truncated: false, items: [] },
   };
-  report.presentation = present(report, presenters);
   if (expand && entryBytes.length) {
     caps.add('container:expandable');
     report.caps = [...caps].sort();
@@ -82,5 +81,14 @@ export function dig(bytes, { filename = null, presenters = [], depth = 0, budget
       return child;
     });
   }
+  const childFormats = [];
+  const collectFormats = (rep) => {
+    for (const c of rep.children ?? []) {
+      if (c.report) { childFormats.push(c.report.identity.format); collectFormats(c.report); }
+    }
+  };
+  collectFormats(report);
+  report.patterns = runPatterns({ identity, size: bytes.length, caps: report.caps, facts, logicalEnd, truncated, childFormats });
+  report.presentation = present(report, presenters);
   return report;
 }

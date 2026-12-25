@@ -3,7 +3,7 @@
 
 const finding = (id, severity, summary, evidence) => ({ id, severity, summary, evidence });
 
-export function runPatterns({ identity, size, caps, facts, logicalEnd, truncated }) {
+export function runPatterns({ identity, size, caps, facts, logicalEnd, truncated, childFormats = [] }) {
   const out = [];
 
   if (identity.extension_match === false) {
@@ -53,7 +53,7 @@ export function runPatterns({ identity, size, caps, facts, logicalEnd, truncated
   const embedded = facts.filter(f => f.kind === 'bytes.embedded' && f.offset > 0);
   // a zip's own entries and a jpeg thumbnail are structure, not carving finds;
   // flag embedded signatures that are not the container's own format
-  const foreign = embedded.filter(f => f.value !== identity.format);
+  const foreign = embedded.filter(f => f.value !== identity.format && !childFormats.includes(f.value));
   if (foreign.length) {
     out.push(finding('embedded-files', 'medium',
       `${foreign.length} embedded file signature(s) at nonzero offsets`,

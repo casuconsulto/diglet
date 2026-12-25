@@ -243,7 +243,8 @@ export const PRESENTERS = [
     // programmatic: entropy interpretation + spike aggregation
     render: facts => {
       const spikes = facts.filter(f => f.source.endsWith('entropy-window'));
-      const rows = facts.filter(f => !f.source.endsWith('entropy-window')).map(f => {
+      const embedded = facts.filter(f => f.kind === 'bytes.embedded');
+      const rows = facts.filter(f => !f.source.endsWith('entropy-window') && f.kind !== 'bytes.embedded').map(f => {
         if (f.kind === 'hash') return row(f.source.replace('generic.', ''), f.value);
         if (f.kind === 'bytes.entropy') return row('entropy', `${f.value} bits/byte`,
           f.value > 7.9 ? 'near-maximal: compressed/encrypted/packed' : undefined);
@@ -252,6 +253,18 @@ export const PRESENTERS = [
           'browse them in the strings pane');
         return row(humanize(f.source.replace(/^[^.]+\./, '')), f.value);
       });
+      if (embedded.length) {
+        const byFormat = new Map();
+        for (const f of embedded) {
+          if (!byFormat.has(f.value)) byFormat.set(f.value, []);
+          byFormat.get(f.value).push(f.offset);
+        }
+        for (const [format, offsets] of byFormat) {
+          rows.push(row('embedded signature',
+            offsets.length > 1 ? `${format} × ${offsets.length}` : format,
+            `offset${offsets.length > 1 ? 's' : ''} ${offsets.slice(0, 8).join(', ')}${offsets.length > 8 ? ', …' : ''}`));
+        }
+      }
       if (spikes.length) {
         rows.push(row('high-entropy regions',
           `${spikes.length} window(s), max ${Math.max(...spikes.map(s => s.value))} bits/byte`,
