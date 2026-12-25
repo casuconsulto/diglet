@@ -16,14 +16,14 @@
   :root { color-scheme: light dark; --fg: #1a1a1a; --bg: #fafafa; --line: #8884; --accent: #0a7d3b; }
   @media (prefers-color-scheme: dark) { :root { --fg: #e8e8e8; --bg: #141414; --accent: #39ff88; } }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+  body { margin: 0; overflow-x: clip; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
   main { max-width: 760px; margin: 0 auto; padding: 16px; }
   h1 { font-size: 28px; margin: 8px 0 0; text-transform: lowercase; }
   #drop { border: 2px dashed var(--line); border-radius: 12px; padding: 40px 16px; text-align: center; margin: 16px 0; cursor: pointer; }
   #drop.over { border-color: var(--accent); }
-  .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--line); }
   .tabs button { background: none; border: 1px solid var(--line); border-bottom: none; color: inherit;
-    padding: 8px 14px; font: inherit; cursor: pointer; border-radius: 8px 8px 0 0; margin-right: 4px; }
+    padding: 8px 10px; font: inherit; cursor: pointer; border-radius: 8px 8px 0 0; margin-right: 4px; white-space: nowrap; }
   .tabs button[aria-selected="true"] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
   section { padding: 12px 2px; overflow-wrap: anywhere; }
   code, pre { font-family: ui-monospace, monospace; font-size: 13px; }
